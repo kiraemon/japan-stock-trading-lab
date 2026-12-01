@@ -50,11 +50,11 @@ func TestPaperRecoveryCompetingClosesKeepOnlyThePublishedOperation(t *testing.T)
 	secondPath := filepath.Join(root, "second-close.json")
 	writeRecoveryCoverageInput(t, firstPath, []byte(`{"id":"first","kind":"close","quantity":30}`))
 	writeRecoveryCoverageInput(t, secondPath, []byte(`{"id":"second","kind":"close","quantity":30}`))
-	if err := applyPaperRecovery(dir, firstPath, first, io.Discard); err != nil {
+	if err := applyPaperRecovery(dir, dir+".evidence", firstPath, first, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var staleOutput bytes.Buffer
-	if err := applyPaperRecovery(dir, secondPath, second, &staleOutput); err == nil || staleOutput.Len() != 0 {
+	if err := applyPaperRecovery(dir, dir+".evidence", secondPath, second, &staleOutput); err == nil || staleOutput.Len() != 0 {
 		t.Fatalf("a competing invocation advertised an uncommitted close: %v, %s", err, &staleOutput)
 	}
 
