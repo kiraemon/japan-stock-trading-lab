@@ -55,8 +55,8 @@ AIが検証を実行して結果をそろえ、CIが共通の検証を再実行�
 
 | 調べるもの | PRの記載例 |
 | --- | --- |
-| 静的チェック | Goのコンパイルと `go vet` を共通検証で実行 |
-| 受入条件とテスト | 「末尾の決済記録が欠けたときは残高を不明とし、追加決済を止める」を `TestPaperRecoveryRejectsIncompleteOrUnboundEvidence` で確認 |
+| 静的チェック | Goのコンパイルと `go vet` を共通検証で実行。[Verifyの結果](https://github.com/kiraemon/japan-stock-trading-lab/actions/runs/46597269155) |
+| 受入条件とテスト | 「末尾の決済記録が欠けたときは残高を不明とし、追加決済を止める」を [`TestPaperRecoveryRejectsIncompleteOrUnboundEvidence`](../../cmd/kabu-research/paper_recovery_evidence_test.go) で確認 |
 | 人間が判断すること | 確定位置が確認できるまで決済を保留することと、履歴と確定位置がともに同じ過去時点に戻った場合の制約が、想定する運用に照らして妥当か |
 
 合成セッションの残数量を表示する変更では、[Issue #3](https://github.com/kiraemon/japan-stock-trading-lab/issues/3)で正常終了・気配途絶・台帳との一致を受入条件に定め、[PR #4](https://github.com/kiraemon/japan-stock-trading-lab/pull/4)に各条件の検証結果を記録しました。利用時に参照する表示項目の意味は[コマンドリファレンス](../reference/verification-commands.md)に記載します。
