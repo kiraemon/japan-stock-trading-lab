@@ -27,7 +27,7 @@
 | 末尾の操作記録が欠ける、または確定位置を照合できない | 履歴を読める場合、`inspect` は `open_quantity=unknown` と、読めた範囲の `prefix_quantity` を表示する。`apply` は新しい操作を保存せず終了コード1で停止する。 |
 | 操作の保存後に確定位置の保存が失敗する | 次の起動で不一致を検出し、残高確定と追加操作を保留する。両方の保存後に表示だけ失敗した場合は、同じ操作を再送すると保存済み結果を返す。 |
 
-`evidence_verified` は履歴と確定位置の照合結果、`position_known` は現在残高の確定状態です。履歴と確定位置がともに同じ過去時点に戻った場合、その巻き戻りは検出できません。[仕様の合意 #15](https://github.com/kiraemon/japan-stock-trading-lab/issues/15) · [最新の確定位置 #20](https://github.com/kiraemon/japan-stock-trading-lab/issues/20) · [保存後の再送テスト #22](https://github.com/kiraemon/japan-stock-trading-lab/pull/22)
+`evidence_verified` は履歴と確定位置の照合結果、`position_known` は現在残高の確定状態です。履歴と確定位置がともに同じ過去時点に戻った場合、その巻き戻りは検出できません。[仕様の合意 #15](https://github.com/kiraemon/japan-stock-trading-lab/issues/15) · [確定位置を別保存する判断](../explanation/decisions/20-recovery-latest-record.md) · [保存後の再送テスト #22](https://github.com/kiraemon/japan-stock-trading-lab/pull/22)
 
 ### 実行例
 
