@@ -21,7 +21,9 @@ go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo prepa
 go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo inspect
 ```
 
-`prepare` は新規フォルダを作り、停止時点を `checkpoint.json` に保存します。すでにあるフォルダを使うと準備は失敗します。直後の `inspect` は残り60株、`position_known=false`、`reconciliation_required=true` を表示します。復元した約定IDは `processed_fills` に表示します。
+`prepare` は新規フォルダを作り、停止時点を `checkpoint.json` に保存します。確定した操作番号とハッシュは、既定で隣の `recovery-demo.evidence` に別に保存します。保存先を変更する場合は、各コマンドで同じ `-evidence-dir <folder>` を指定してください。準備には新規フォルダ2つが必要です。
+
+直後の `inspect` は `evidence_verified=true` と、照合待ちであることを示す `open_quantity=60 position_known=false reconciliation_required=true` を表示します。復元した約定IDは `processed_fills` に表示します。
 
 累計70株の決済が約定し、残りは取消済み、観測残高は30株という合成照合結果を、例えば `data/research/confirmation.json` に保存します。金額の整数表現は1円が10,000です。
 
@@ -37,6 +39,10 @@ go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo -requ
 
 残高30株を確定した後は、新しい要求ファイルに `{"id":"close-remaining","kind":"close","quantity":30}` を保存し、同様に `apply` で処理できます。正常時は `virtual_fill=30` と `open_quantity=0` を表示します。新規エントリーの停止は維持されます。同じ約定の再受信は `{"id":"repeat-exit-fill","kind":"repeat_fill","fill_event_id":"quote-fill-6"}` で確認できます。
 
-操作結果を `attempt-*.json` に追加保存し、`inspect` は元のチェックポイントと操作の記録を再生して検証します。保存済みの操作と同じID・内容を送ると、記録済みの結果を返します。実行には同一フォルダ内でハードリンクを作成できるローカルファイルシステムが必要です。
+操作結果を記録フォルダの `attempt-*.json` に追加し、その確定位置を別フォルダの `head-*.json` に保存します。操作結果の表示は両方の保存後です。次回は記録を再生し、セッション・操作番号・ハッシュが確定位置と一致することを確認します。一致した状態で同じ操作IDと内容を送ると、記録済みの結果を返します。
+
+最後の操作記録が欠ける、確定位置が古い・別セッションのものである、または操作結果の保存後に確定位置を保存できない場合、`inspect` は `open_quantity=unknown` と、読めた範囲の `prefix_quantity` を表示します。`apply` は終了コード1で停止します。別保存に対応する前の旧版記録も同じように参照できます。
+
+フォルダを移したときは、別に維持した最新の確定位置を `-evidence-dir` で指定します。両方を同じ時点の古いコピーに戻すと、その戻りは検出できません。実行には、各フォルダでハードリンクを作成できるローカルファイルシステムが必要です。
 
 [ローカルでの実行手順](../how-to/verify-locally.md)

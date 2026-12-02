@@ -30,18 +30,20 @@ type paperRecoveryReceipt struct {
 }
 
 type paperRecoveryHistory struct {
-	ledger   *papertrade.Simulator
-	head     string
-	receipts map[string]paperRecoveryReceipt
+	ledger    *papertrade.Simulator
+	sessionID string
+	head      string
+	receipts  map[string]paperRecoveryReceipt
 }
 
 func runPaperRecovery(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("paper-recovery", flag.ContinueOnError)
 	fs.SetOutput(out)
 	dir := fs.String("dir", "", "合成試験の記録フォルダ")
+	evidenceDir := fs.String("evidence-dir", "", "確定位置の別保存先（省略すると記録フォルダ名に.evidenceを付けた場所）")
 	requestPath := fs.String("request", "", "applyで処理する合成操作JSON")
 	fs.Usage = func() {
-		fmt.Fprintln(out, "paper-recovery -dir <folder> [-request <file>] prepare|inspect|apply")
+		fmt.Fprintln(out, "paper-recovery -dir <folder> [-evidence-dir <folder>] [-request <file>] prepare|inspect|apply")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -52,6 +54,9 @@ func runPaperRecovery(args []string, out io.Writer) error {
 	}
 	if *dir == "" || fs.NArg() != 1 {
 		return errors.New("復旧操作と記録フォルダを指定してください")
+	}
+	if *evidenceDir == "" {
+		*evidenceDir = filepath.Clean(*dir) + ".evidence"
 	}
 	action := fs.Arg(0)
 	if (action == "apply") != (*requestPath != "") {
@@ -67,10 +72,7 @@ func runPaperRecovery(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if os.MkdirAll(filepath.Dir(*dir), 0700) != nil || os.Mkdir(*dir, 0700) != nil {
-			return errors.New("新しい復旧試験フォルダを作成できません")
-		}
-		if err := publishPaperRecoveryFile(*dir, paperRecoveryCheckpoint, checkpoint); err != nil {
+		if err := preparePaperRecoveryFiles(*dir, *evidenceDir, checkpoint); err != nil {
 			return err
 		}
 		return printPaperRecovery(out, action, ledger.Snapshot(), nil, false)
@@ -80,15 +82,24 @@ func runPaperRecovery(args []string, out io.Writer) error {
 			return err
 		}
 		if action == "inspect" {
+			if reason := verifyPaperRecoveryEvidence(*dir, *evidenceDir, history); reason != "" {
+				state := history.ledger.Snapshot()
+				_, err := fmt.Fprintf(out, "synthetic=true action=inspect open_quantity=unknown position_known=false reconciliation_required=true new_entries_halted=true evidence_verified=false prefix_quantity=%d prefix_operations=%d reason=%s\n",
+					state.OpenQuantity, len(history.receipts), reason)
+				return err
+			}
 			return printPaperRecovery(out, action, history.ledger.Snapshot(), nil, false)
 		}
-		return applyPaperRecovery(*dir, *requestPath, history, out)
+		return applyPaperRecovery(*dir, *evidenceDir, *requestPath, history, out)
 	default:
 		return errors.New("復旧操作は prepare / inspect / apply を指定してください")
 	}
 }
 
-func applyPaperRecovery(dir, requestPath string, history *paperRecoveryHistory, out io.Writer) error {
+func applyPaperRecovery(dir, evidenceDir, requestPath string, history *paperRecoveryHistory, out io.Writer) error {
+	if reason := verifyPaperRecoveryEvidence(dir, evidenceDir, history); reason != "" {
+		return fmt.Errorf("確定位置と照合できないため復旧操作を停止します (%s)", reason)
+	}
 	raw, err := readPaperRecoveryFile(requestPath)
 	var request papertrade.RecoveryRequest
 	if err != nil || decodePaperRecovery(raw, &request) != nil {
@@ -113,8 +124,14 @@ func applyPaperRecovery(dir, requestPath string, history *paperRecoveryHistory, 
 		if err != nil {
 			return err
 		}
-		if err := publishPaperRecoveryFile(dir, recoveryReceiptName(len(history.receipts)+1), raw); err != nil {
+		sequence := len(history.receipts) + 1
+		if err := publishPaperRecoveryFile(dir, recoveryReceiptName(sequence), raw); err != nil {
 			return err
+		}
+		// A crash or failed write between these publications leaves a mismatch.
+		// Until both agree, a new invocation cannot publish another operation.
+		if err := publishPaperRecoveryEvidence(evidenceDir, history.sessionID, sequence, hash(raw)); err != nil {
+			return fmt.Errorf("復旧操作の確定位置を保存できません: %w", err)
 		}
 	}
 	if err := printPaperRecovery(out, "apply", history.ledger.Snapshot(), &receipt, reused); err != nil {
@@ -148,11 +165,15 @@ func loadPaperRecovery(dir string) (*paperRecoveryHistory, error) {
 	if err != nil || !bytes.Equal(raw, expected) {
 		return nil, errors.New("停止済みの合成復旧チェックポイントと一致しません")
 	}
+	sessionID, head, err := readPaperRecoverySession(dir, hash(raw))
+	if err != nil {
+		return nil, err
+	}
 	attempts, err := listPaperRecoveryAttempts(dir)
 	if err != nil {
 		return nil, err
 	}
-	history := &paperRecoveryHistory{ledger: ledger, head: hash(raw), receipts: map[string]paperRecoveryReceipt{}}
+	history := &paperRecoveryHistory{ledger: ledger, sessionID: sessionID, head: head, receipts: map[string]paperRecoveryReceipt{}}
 	for sequence := 1; sequence <= len(attempts); sequence++ {
 		name, exists := attempts[sequence]
 		if !exists {
@@ -287,7 +308,7 @@ func printPaperRecovery(out io.Writer, action string, state papertrade.Snapshot,
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(out, "synthetic=true action=%s open_quantity=%d position_known=%t reconciliation_required=%t new_entries_halted=%t active_orders=%d processed_fills=%s\n",
+	_, err := fmt.Fprintf(out, "synthetic=true action=%s open_quantity=%d position_known=%t reconciliation_required=%t new_entries_halted=%t active_orders=%d processed_fills=%s evidence_verified=true\n",
 		action, state.OpenQuantity, state.PositionKnown, state.ReconcileRequired, state.Halted, state.ActiveOrders, strings.Join(fills, ","))
 	return err
 }
