@@ -24,6 +24,7 @@ func main() {
   switch args[5] {
   case "0001": fmt.Print("null")
   case "0002": fmt.Fprint(os.Stderr, "synthetic diagnostic detail"); os.Exit(9)
+  case "0004": fmt.Print(strings.Repeat("x", (16<<20)+1))
   default: fmt.Printf("[{\"Code\":%q}]", args[5])
   }
 }`
@@ -45,7 +46,7 @@ func TestCaptureRunsIsolatedCLIAndKeepsOnlyValidResults(t *testing.T) {
 	}
 	first := Job{"0000", "2026-06-01", "2026-06-02"}
 	for _, tc := range []struct{ code, message string }{
-		{"0003", ""}, {"0001", "JSON配列"}, {"0002", "公式CLI取得に失敗"},
+		{"0003", ""}, {"0001", "JSON配列"}, {"0002", "公式CLI取得に失敗"}, {"0004", "公式CLI取得に失敗"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -67,4 +68,29 @@ func TestCaptureRunsIsolatedCLIAndKeepsOnlyValidResults(t *testing.T) {
 			}
 		})
 	}
+	t.Run("canceled_before_executable", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		results, stats, err := Capture(ctx, exe, "synthetic-key", []Job{first})
+		if err == nil || !strings.Contains(err.Error(), "取得を中断") || len(results) != 0 || stats.Requests != 0 {
+			t.Fatalf("canceled capture returned results=%d stats=%+v err=%v", len(results), stats, err)
+		}
+	})
+	t.Run("preserve_existing_credential_file", func(t *testing.T) {
+		path := filepath.Join(dir, ".config", "jquants", "credentials.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		const original = `{"fixture":"synthetic credential marker"}`
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		results, stats, err := Capture(t.Context(), exe, "synthetic-key", []Job{first})
+		if err == nil || !strings.Contains(err.Error(), "既存CLIの認証ファイル") || strings.Contains(err.Error(), original) || len(results) != 0 || stats != (Stats{}) {
+			t.Fatalf("existing file did not block startup: results=%v stats=%+v err=%v", results, stats, err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != original {
+			t.Fatalf("capture changed the existing credential file: %v", err)
+		}
+	})
 }
