@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -153,5 +155,60 @@ func TestMinuteAuditRejectsChangedOriginalAndWillNotResume(t *testing.T) {
 	}
 	if path, err = audit(context.Background(), round); err == nil || path != "" {
 		t.Fatal("halted audit resumed")
+	}
+}
+
+func TestMinuteAuditRecordsPreProcessingFailuresAndRefusesAnotherRound(t *testing.T) {
+	const date = "2026-10-19"
+	for _, tc := range []struct {
+		name, reason string
+		change       func(*capturehistory.AlignedRound)
+	}{
+		{"raw_incomplete", "round_contract_invalid", func(r *capturehistory.AlignedRound) { r.RawCompleted = false }},
+		{"clock_reversed", "observation_clock_reversed", func(r *capturehistory.AlignedRound) {
+			r.RawCompletedAt = r.RawCompletedAt.Add(time.Second)
+		}},
+		{"exact_deadline", "processing_deadline_exceeded", func(r *capturehistory.AlignedRound) { r.Deadline = r.RawCompletedAt }},
+		{"wrong_symbol", "source_contract_invalid", func(r *capturehistory.AlignedRound) { r.Captures[0].Symbol = "9999@1" }},
+		{"archive_missing", "source_read_failed", func(r *capturehistory.AlignedRound) { r.Captures[0].File = "absent.json" }},
+		{"unreadable_payload", "minute_conversion_failed", func(*capturehistory.AlignedRound) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			now := marketdata.Clock(date, 9, 1).Add(3 * time.Second)
+			fixture := []byte(`{"schema_version":99}`)
+			if err := os.WriteFile(filepath.Join(dir, "history-synthetic.json"), fixture, 0600); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(fixture)
+			round := capturehistory.AlignedRound{
+				Date: date, Environment: kabu.Test, MinuteStart: marketdata.Clock(date, 9, 0), Deadline: now.Add(7 * time.Second),
+				RawCompletedAt: now, RawCompleted: true, RawOnTime: true,
+				Captures: []capturehistory.CaptureTiming{{Symbol: "0000@1", File: "history-synthetic.json", Complete: true, Bytes: int64(len(fixture)), SHA256: hex.EncodeToString(digest[:])}},
+			}
+			tc.change(&round)
+			// Keep the report clock monotonic even when the receipt itself was ahead.
+			clock := func() time.Time {
+				observed := now
+				now = now.Add(time.Second)
+				return observed
+			}
+			audit, err := newMinuteAudit(date, "test", []string{"0000@1"}, dir, clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, err := audit(t.Context(), round)
+			if err == nil || path == "" || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("failed round returned %q, %v", path, err)
+			}
+			body, err := os.ReadFile(filepath.Join(dir, path))
+			var report minuteAuditReport
+			if err != nil || json.Unmarshal(body, &report) != nil || report.ErrorCode != tc.reason || len(report.Frames) != 0 || report.StrategyEligible {
+				t.Fatalf("audit did not retain the stopped outcome: %+v, %v", report, err)
+			}
+			if path, err := audit(t.Context(), round); path != "" || err == nil {
+				t.Fatalf("halted audit resumed: %q, %v", path, err)
+			}
+		})
 	}
 }
