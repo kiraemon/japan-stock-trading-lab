@@ -37,6 +37,7 @@ flowchart TB
 | --- | --- |
 | 外部データ | 取得アダプタがJ-Quantsまたはkabuステーションへ接続し、収集CLIが取得結果をローカルに保存します。 |
 | ローカルの入力と結果 | 研究CLIは組み込みの合成入力や保存済みデータを使い、再生結果を保存します。閲覧・点検CLIは保存された観測結果を参照します。 |
+| 停止後の復旧 | [`kabu-research paper-recovery`](../../cmd/kabu-research/paper_recovery.go) が保存済みの履歴を読み、別に保持した確定位置と照合します。[papertrade](../../internal/features/papertrade) が数量台帳の復元と仮想決済を担当します。残高の表示・追加決済・再送の条件は[復旧CLIの現行仕様](../reference/verification-commands.md#復旧時に保証する振る舞い)、別保存を選んだ理由は[意思決定ログ](decisions/20-recovery-latest-record.md)を参照してください。 |
 | 分割イベント記録 | [paperrecordingv3](../../internal/paperrecordingv3)は、イベントをハッシュでつないで保存し、破損や途中終了時には再読込できた範囲を返します。 |
 | Pythonの研究 | [MACDバックテスト](../../research/python/macd_backtest)は、合成分足、シグナル、仮想売買の計算をPythonで再現します。 |
 
