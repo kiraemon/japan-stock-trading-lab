@@ -1,6 +1,7 @@
 package papertrade
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -137,6 +138,47 @@ func TestQuoteExecutionRejectsStaleFutureSpecialAndObservedWithoutLosingOrder(t 
 			}
 			if f := e.TryFill("entry", now, q); f.Filled || f.Reason == "" || s.Snapshot().OpenQuantity != 0 || s.Snapshot().ActiveOrders != 1 || s.Snapshot().CleanFinish {
 				t.Fatal("invalid quote filled or pending order erased")
+			}
+		})
+	}
+}
+
+func TestQuoteExecutionDoesNotMatchAnOrderOutsideItsWorkingSession(t *testing.T) {
+	for _, tc := range []struct{ name, reason string }{
+		{"unrecognized_order", "order_not_working"},
+		{"lunch_break", "quote_outside_session"},
+		{"following_day", "quote_outside_session"},
+		{"missing_observation_clock", "invalid_observation_time"},
+		{"recovery_cannot_open", "recovery_close_required"},
+		{"no_ledger", "ledger_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, execution, intentAt := quotedLedger(t, r001.Long)
+			order := "entry"
+			marketAt := intentAt.Add(time.Second)
+			if tc.name == "lunch_break" {
+				marketAt = marketdata.Clock(marketdata.Date(intentAt), 12, 0)
+			} else if tc.name == "following_day" {
+				marketAt = marketAt.Add(24 * time.Hour)
+			}
+			quote := quoteFixture(marketAt, 100)
+			observedAt := quote.ReceivedAt
+			switch tc.name {
+			case "missing_observation_clock":
+				observedAt = time.Time{}
+			case "unrecognized_order":
+				order = "not-submitted"
+			case "no_ledger":
+				execution = NewQuoteExecution(nil)
+			}
+			before := s.Snapshot()
+			fill := execution.tryFill(order, observedAt, quote, tc.name == "recovery_cannot_open")
+			if fill.Filled || fill.Reason != tc.reason {
+				t.Fatalf("out-of-session fill returned %+v, want %s", fill, tc.reason)
+			}
+			if state := s.Snapshot(); state.OpenQuantity != before.OpenQuantity || state.ActiveOrders != before.ActiveOrders ||
+				!slices.Equal(before.Records, state.Records) || !slices.Equal(before.Orders, state.Orders) {
+				t.Fatalf("rejected quote modified the ledger: %+v", state)
 			}
 		})
 	}
