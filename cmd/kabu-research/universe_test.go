@@ -172,3 +172,51 @@ func TestUniverseCLIRejectsTamperedSourcesCalendarAndRules(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUniverseInputContractsRejectUnusableCapturesBeforePublication(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, reason string
+		change             func(*testing.T, *jquantsbulk.Report)
+	}{
+		{"unfinished_daily", "inputs/daily.json", "完了した公式一括取得記録", func(_ *testing.T, r *jquantsbulk.Report) { r.Complete = false }},
+		{"wrong_daily_kind", "inputs/daily.json", "取得種類", func(_ *testing.T, r *jquantsbulk.Report) { r.Dataset = jquantsbulk.Master }},
+		{"calendar_metadata_only", "inputs/calendar.json", "公式カレンダー取得記録", func(_ *testing.T, r *jquantsbulk.Report) { r.CalendarOnly = false }},
+		{"calendar_truncated", "inputs/calendar.json", "全暦日", func(_ *testing.T, r *jquantsbulk.Report) { r.Calendar = json.RawMessage(`{"data":[]}`) }},
+		{"nested_filename", "inputs/daily.json", "保存先/容量/種類", func(_ *testing.T, r *jquantsbulk.Report) { r.Files[0].Local = "nested/daily.csv.gz" }},
+		{"missing_original", "inputs/daily.json", "原gzipを読み込めません", func(_ *testing.T, r *jquantsbulk.Report) { r.Files[0].Local = "absent.csv.gz" }},
+		{"valid_hash_invalid_gzip", "inputs/master.json", "gzip形式", func(t *testing.T, r *jquantsbulk.Report) {
+			data := []byte("synthetic invalid gzip bytes")
+			if err := os.WriteFile("inputs/master.csv.gz", data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			r.Files[0].Size, r.Files[0].SHA256 = int64(len(data)), hash(data)
+		}},
+		{"daily_observed_before_last_bar_date", "inputs/daily.json", "取得時刻より後の日足", func(_ *testing.T, r *jquantsbulk.Report) {
+			r.Started = time.Date(2026, 6, 29, 0, 0, 0, 0, time.UTC)
+			r.Captured = r.Started.Add(time.Second)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			universeFixture(t)
+			raw, err := os.ReadFile(tc.path)
+			var capture jquantsbulk.Report
+			if err != nil || json.Unmarshal(raw, &capture) != nil {
+				t.Fatalf("invalid fixture: %v", err)
+			}
+			tc.change(t, &capture)
+			before := writeS01FixtureJSON(t, tc.path, capture)
+			var out bytes.Buffer
+			err = run(t.Context(), []string{"select-universe", "-input", "inputs/manifest.json"}, &out)
+			if err == nil || !strings.Contains(err.Error(), tc.reason) || out.Len() != 0 {
+				t.Fatalf("rejected capture returned %q, %v (want %s)", &out, err, tc.reason)
+			}
+			if _, err := os.Stat("data/research"); !os.IsNotExist(err) {
+				t.Fatalf("invalid capture produced research artifacts: %v", err)
+			}
+			if after, err := os.ReadFile(tc.path); err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("input capture was modified: %v", err)
+			}
+		})
+	}
+}

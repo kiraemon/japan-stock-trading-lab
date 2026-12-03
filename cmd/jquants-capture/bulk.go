@@ -10,13 +10,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kiraemon/japan-stock-trading-lab/internal/credentials"
-	"github.com/kiraemon/japan-stock-trading-lab/internal/instanceguard"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/jquantsbulk"
-	"github.com/kiraemon/japan-stock-trading-lab/internal/jquantsrate"
 )
 
-func runBulk(ctx context.Context, root, month string, dataset jquantsbulk.Dataset, listOnly, calendarOnly bool, out io.Writer) error {
+func (s captureServices) runBulk(ctx context.Context, root, month string, dataset jquantsbulk.Dataset, listOnly, calendarOnly bool, out io.Writer) error {
 	if _, err := jquantsbulk.ValidateDataset(string(dataset)); err != nil {
 		return err
 	}
@@ -30,24 +27,24 @@ func runBulk(ctx context.Context, root, month string, dataset jquantsbulk.Datase
 	if err != nil {
 		return errors.New("プロジェクトのパスを確認してください")
 	}
-	gate, err := instanceguard.Acquire("Global\\JapanStockAutotrader.JQuantsCapture.v1")
+	release, err := s.acquire()
 	if err != nil {
 		return errors.New("J-Quants取得が起動中、またはロックを取得できません")
 	}
-	defer gate.Close()
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	lease, err := jquantsrate.Start(ctx, filepath.Join(absolute, ".cache", "jquants-rate.json"), 10*time.Minute)
+	finish, err := s.reserve(ctx, filepath.Join(absolute, ".cache", "jquants-rate.json"), 10*time.Minute)
 	if err != nil {
 		return err
 	}
 	rateLimited := false
 	defer func() {
-		if lease.Finish(rateLimited) != nil {
+		if finish(rateLimited) != nil {
 			fmt.Fprintln(out, "送信間隔記録の更新失敗。次回起動は予約時刻まで停止します")
 		}
 	}()
-	key, err := credentials.JQuants(ctx, absolute)
+	key, err := s.key(ctx, absolute)
 	if err != nil {
 		return err
 	}
@@ -55,7 +52,7 @@ func runBulk(ctx context.Context, root, month string, dataset jquantsbulk.Datase
 	if dataset != jquantsbulk.Minute {
 		directory = filepath.Join(directory, string(dataset))
 	}
-	r, captureErr := jquantsbulk.CaptureDataset(ctx, key, month, directory, dataset, listOnly, calendarOnly)
+	r, captureErr := s.captureBulk(ctx, key, month, directory, dataset, listOnly, calendarOnly)
 	rateLimited = r.LastStatus == 429
 	key = ""
 	if os.MkdirAll(directory, 0700) != nil {

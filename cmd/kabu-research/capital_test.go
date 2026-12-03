@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,5 +78,85 @@ func TestCapitalCheckDoesNotConvertUnknownDaysToZeroTrades(t *testing.T) {
 	source.Scope = "price_pattern_only"
 	if _, err := assessResearchCapital(context.Background(), source, a); err == nil {
 		t.Fatal("unverified source scope accepted")
+	}
+}
+
+func TestCapitalCheckRequiresCompleteEvidenceBeforeAssessingDiagnosticTrade(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure string
+		change        func(*backtest.Report)
+	}{
+		{name: "complete_111_minute_window"},
+		{"missing_evidence", "照合根拠を確認", func(r *backtest.Report) { r.Diagnostic = nil }},
+		{"wrong_diagnostic_version", "照合根拠を確認", func(r *backtest.Report) { r.Diagnostic.Version = "unknown" }},
+		{"evidence_wrong_day", "日付・範囲を確認", func(r *backtest.Report) { r.Diagnostic.Days[0].Date = "2025-01-01" }},
+		{"incomplete_window", "日付・範囲を確認", func(r *backtest.Report) { r.Diagnostic.Days[0].Matched = 110 }},
+		{"ineligible_window", "日付・範囲を確認", func(r *backtest.Report) { r.Diagnostic.Days[0].Eligible = false }},
+		{"duplicate_trade_day", "日付重複・順序", func(r *backtest.Report) {
+			r.Days = append(r.Days, r.Days[0])
+			r.Diagnostic.Days = append(r.Diagnostic.Days, r.Diagnostic.Days[0])
+		}},
+		{"unknown_day_has_trade", "非取引日", func(r *backtest.Report) { r.Days[0].Status = "unevaluable" }},
+		{"unsupported_day_status", "研究結果の状態", func(r *backtest.Report) { r.Days[0].Status = "unknown" }},
+		{"adopted_source", "未採用の研究結果", func(r *backtest.Report) { r.StrategyAdopted = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, assumptions := capitalFixture(t)
+			source.Version = 2
+			source.Scope = "crosschecked_price_pattern_diagnostic"
+			const limitation = "synthetic diagnostic caveat"
+			source.Diagnostic = &backtest.PriceDiagnostic{Version: backtest.DiagnosticVersion, Limitations: []string{limitation},
+				Days: []backtest.PriceDayCheck{{Date: source.Days[0].Date, Required: 111, Matched: 111, Eligible: true}}}
+			if tc.change != nil {
+				tc.change(&source)
+			}
+			before, err := json.Marshal(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := assessResearchCapital(t.Context(), source, assumptions)
+			if tc.failure != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.failure) {
+					t.Fatalf("assessment returned %v, want %q", err, tc.failure)
+				}
+			} else if err != nil || len(result.Days) != 1 || result.Days[0].Assessment == nil ||
+				!strings.Contains(strings.Join(result.SourceLimitations, ","), limitation) || result.TradingEligible || result.StrategyAdopted || result.PortfolioMode {
+				t.Fatalf("valid diagnostic result lost its scope or evidence: %+v, %v", result, err)
+			}
+			after, err := json.Marshal(source)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("assessment changed the source: %v", err)
+			}
+		})
+	}
+}
+
+func TestCapitalCLIReportsUnknownDayWithoutCreatingAnAssessment(t *testing.T) {
+	t.Chdir(t.TempDir())
+	source, assumptions := capitalFixture(t)
+	source.Days[0].Status = "unevaluable"
+	source.Days[0].Reasons = []string{"missing_data"}
+	source.Days[0].Trade = nil
+	writeS01FixtureJSON(t, "source.json", source)
+	writeS01FixtureJSON(t, "assumptions.json", assumptions)
+	args := []string{"capital-check", "-input", "source.json", "-assumptions", "assumptions.json"}
+	var out bytes.Buffer
+	if err := run(t.Context(), args, &out); err != nil || !strings.Contains(out.String(), "status=unevaluable / reasons=[missing_data]") ||
+		strings.Contains(out.String(), "hypothetical_net_jpy=") {
+		t.Fatalf("unknown day returned %q, %v", &out, err)
+	}
+	if err := run(t.Context(), args, lostRecoveryOutput{err: io.ErrClosedPipe}); err == nil || !strings.Contains(err.Error(), "資金検査結果を出力できません") {
+		t.Fatalf("output failure returned %v", err)
+	}
+	files, err := filepath.Glob("data/research/capital-assessment-*.json")
+	if err != nil || len(files) != 2 {
+		t.Fatalf("saved results after two runs = %v, %v", files, err)
+	}
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		var report capitalReport
+		if err != nil || json.Unmarshal(raw, &report) != nil || len(report.Days) != 1 || report.Days[0].Assessment != nil || report.Days[0].Source.Status != "unevaluable" {
+			t.Fatalf("saved result treated the unevaluable day as assessed: %+v, %v", report, err)
+		}
 	}
 }
