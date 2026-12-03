@@ -103,3 +103,49 @@ func TestMissingQualityAndCorporateActionsAreNotPromoted(t *testing.T) {
 		t.Fatal("missing turnover source accepted")
 	}
 }
+
+func TestDiagnoseRejectsWrongReferenceInventoryAndCancellation(t *testing.T) {
+	for _, tc := range []struct{ name, reason string }{
+		{"duplicate_daily_reference", "日足参照が重複"},
+		{"wrong_prior_dates", "過去14参照日"},
+		{"minute_day_outside_requested_window", "対象外の分足日"},
+		{"canceled_diagnosis", "価格診断を中断"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, previous, refs, date := fixture()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch tc.name {
+			case "duplicate_daily_reference":
+				refs = append(refs, refs[0])
+			case "wrong_prior_dates":
+				previous[1] = previous[0]
+			case "minute_day_outside_requested_window":
+				previous[0] = "2026-06-09"
+			case "canceled_diagnosis":
+				cancel()
+			}
+			result, err := Diagnose(ctx, d, date, previous, refs, round3.NoiseRule)
+			if err == nil || !strings.Contains(err.Error(), tc.reason) || result.Trade != nil || result.Status != "unevaluable" || result.Trading {
+				t.Fatalf("invalid diagnosis produced %+v, %v (want %q)", result, err, tc.reason)
+			}
+		})
+	}
+}
+
+func TestGapDiagnosisDistinguishesNoSignalFromMissingPreviousClose(t *testing.T) {
+	d, previous, refs, date := fixture()
+	for _, missing := range []bool{false, true} {
+		candidateRefs := refs
+		status, reason := "no_trade", "gap_not_strictly_over_two_percent"
+		if missing {
+			candidateRefs = append(append([]marketdata.DailyBar{}, refs[:13]...), refs[14])
+			status, reason = "unevaluable", "previous_official_daily_close_unavailable"
+		}
+		result, err := Diagnose(t.Context(), d, date, previous, candidateRefs, round3.GapRule)
+		if err != nil || !result.Window.Eligible || result.Status != status || result.Trade != nil || result.Trading ||
+			len(result.Reasons) != 1 || result.Reasons[0] != reason {
+			t.Fatalf("missing previous close=%t returned %+v, %v", missing, result, err)
+		}
+	}
+}

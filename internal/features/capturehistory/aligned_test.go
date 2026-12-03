@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -297,6 +298,90 @@ func TestAlignedValidationAndCancellationBeforeReads(t *testing.T) {
 	cancel()
 	if !errors.Is((WallClock{}).WaitUntil(ctx, time.Now().Add(time.Hour)), context.Canceled) {
 		t.Fatal("real wait ignored cancellation")
+	}
+}
+
+func TestAlignedCollectionDoesNotStartReadsWhenClockOrStatusDisagrees(t *testing.T) {
+	for _, name := range []string{"clock_did_not_reach_schedule", "context_canceled_after_wait", "cannot_record_collection_phase"} {
+		t.Run(name, func(t *testing.T) {
+			options, clock, reader := alignedOptions(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			phaseFailure := errors.New("synthetic collection phase failure")
+			var wantError error
+			switch name {
+			case "clock_did_not_reach_schedule":
+				clock.onWait = func(*alignedTestClock, time.Time) error { return nil }
+			case "context_canceled_after_wait":
+				clock.onWait = func(*alignedTestClock, time.Time) error { cancel(); return nil }
+				wantError = context.Canceled
+			case "cannot_record_collection_phase":
+				options.Observe = func(phase string) error {
+					if phase == "collecting" {
+						return phaseFailure
+					}
+					return nil
+				}
+				wantError = phaseFailure
+			}
+			err := RunAligned(ctx, reader, options, io.Discard)
+			if err == nil || reader.calls != 0 || (wantError != nil && !errors.Is(err, wantError)) {
+				t.Fatalf("pre-read failure returned %v, provider calls=%d", err, reader.calls)
+			}
+			saved := rounds(t, options.Directory)
+			if name == "clock_did_not_reach_schedule" {
+				if len(saved) != 1 || saved[0].ErrorCode != "observation_clock_reversed" || saved[0].RawCompleted || len(saved[0].Captures) != 0 {
+					t.Fatalf("clock anomaly was not preserved: %+v", saved)
+				}
+			} else if len(saved) != 0 {
+				t.Fatalf("startup failure published a round: %+v", saved)
+			}
+		})
+	}
+}
+
+type failedRoundSummary struct{}
+
+func (failedRoundSummary) Write(b []byte) (int, error) {
+	if bytes.HasPrefix(b, []byte("毎分履歴:")) {
+		return 0, io.ErrClosedPipe
+	}
+	return len(b), nil
+}
+
+func TestAlignedRoundPublicationSurvivesSummaryFailure(t *testing.T) {
+	options, clock, reader := alignedOptions(t)
+	afterCalls := 0
+	options.AfterRound = func(context.Context) error { afterCalls++; return nil }
+	err := RunAligned(t.Context(), reader, options, failedRoundSummary{})
+	if err == nil || !strings.Contains(err.Error(), "毎分履歴の結果を出力できません") || reader.calls != 9 || afterCalls != 0 || len(clock.waits) != 1 {
+		t.Fatalf("summary failure returned %v, reads=%d, normal callbacks=%d, waits=%d", err, reader.calls, afterCalls, len(clock.waits))
+	}
+	saved := rounds(t, options.Directory)
+	if len(saved) != 1 || !saved[0].RawCompleted || !saved[0].RawOnTime || len(saved[0].Captures) != 3 {
+		t.Fatalf("summary failure caused the raw round to disappear: %+v", saved)
+	}
+	for _, capture := range saved[0].Captures {
+		raw, err := os.ReadFile(filepath.Join(options.Directory, capture.File))
+		sum := sha256.Sum256(raw)
+		if err != nil || !capture.Complete || capture.Bytes != int64(len(raw)) || capture.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Fatalf("capture evidence could not be verified: %+v, %v", capture, err)
+		}
+	}
+}
+
+func TestAlignedCollectionRefusesAnotherRoundAfterNormalCallbackMovesClockBack(t *testing.T) {
+	options, clock, reader := alignedOptions(t)
+	options.AfterRound = func(context.Context) error {
+		clock.at = clock.at.Add(-time.Second)
+		return nil
+	}
+	err := RunAligned(t.Context(), reader, options, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "通常収集後に時計逆行") || reader.calls != 9 || len(clock.waits) != 1 {
+		t.Fatalf("backward clock allowed an additional round: %v, reads=%d, waits=%d", err, reader.calls, len(clock.waits))
+	}
+	if saved := rounds(t, options.Directory); len(saved) != 1 || !saved[0].RawOnTime {
+		t.Fatalf("previous round evidence lost: %+v", saved)
 	}
 }
 

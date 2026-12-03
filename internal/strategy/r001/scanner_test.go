@@ -94,3 +94,40 @@ func TestScannerRefusesFutureOutOfOrderAndUncertainMinutesWithoutConsuming(t *te
 		t.Fatal("unimplemented variant accepted")
 	}
 }
+
+func TestScannerShortRequiresAPreviousVolumeEvenOnFirstCrossing(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		scanner, err := NewScanner("2026-10-16", Short, B)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for minute := 0; minute < 16; minute++ {
+			bar := scannerBar(minute)
+			if missing && minute == 13 {
+				bar.Volume = nil
+			}
+			if minute == 15 {
+				bar.Low, bar.Close = 98, 98
+				*bar.Volume = 150
+			}
+			afterClose := bar.Start.Add(time.Minute)
+			decision, err := scanner.Observe(afterClose, bar)
+			if err != nil {
+				t.Fatalf("minute %d: %v", minute, err)
+			}
+			if minute < 15 {
+				if decision != nil {
+					t.Fatalf("entry before opening range closed: %+v", decision)
+				}
+				continue
+			}
+			if decision == nil || decision.Boundary != 99 || !decision.At.Equal(afterClose) || decision.Volume == nil ||
+				decision.Stop != missing || decision.Accepted == missing {
+				t.Fatalf("missing previous=%t, short decision=%+v", missing, decision)
+			}
+			if missing && decision.Reason != "volume_input_unavailable" {
+				t.Fatalf("missing previous volume was treated as a known threshold result: %+v", decision)
+			}
+		}
+	}
+}
