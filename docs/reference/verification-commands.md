@@ -16,6 +16,21 @@
 
 `paper-recovery` は、仮銘柄100株の決済で40株だけ約定し、残りの決済状態が不明になったケースを扱います。PC内の合成データだけで動き、各コマンドを別のプロセスで実行できます。
 
+### 復旧時に保証する振る舞い
+
+| 条件 | 動作 |
+| --- | --- |
+| 履歴と別保存した確定位置で、セッションID・操作番号・ハッシュが一致する | `evidence_verified=true`。現在残高は台帳の照合状態に従って表示する。 |
+| 確定位置が一致した状態で、同じ操作ID・同じ内容を再送する | 保存済みの操作結果を `receipt_reused=true` で返す。新しい約定や操作記録は追加しない。同じIDで内容が違う要求は拒否する。 |
+| 確定位置が一致し、観測残高との照合が済んでいる | 未完了の注文がなければ、0株を超え残高以内の数量を明示した仮想決済を受け付ける。新規エントリーの停止は維持する。 |
+| 照合待ちで、観測残高が欠けるか注文結果から算出した残高と違う | 残高の照合待ちを維持し、決済を拒否する。残高0株は観測値として明示する。 |
+| 末尾の操作記録が欠ける、または確定位置を照合できない | 履歴を読める場合、`inspect` は `open_quantity=unknown` と、読めた範囲の `prefix_quantity` を表示する。`apply` は新しい操作を保存せず終了コード1で停止する。 |
+| 操作の保存後に確定位置の保存が失敗する | 次の起動で不一致を検出し、残高確定と追加操作を保留する。両方の保存後に表示だけ失敗した場合は、同じ操作を再送すると保存済み結果を返す。 |
+
+`evidence_verified` は履歴と確定位置の照合結果、`position_known` は現在残高の確定状態です。履歴と確定位置がともに同じ過去時点に戻った場合、その巻き戻りは検出できません。[仕様の合意 #15](https://github.com/kiraemon/japan-stock-trading-lab/issues/15) · [確定位置を別保存する判断](../explanation/decisions/20-recovery-latest-record.md) · [保存後の再送テスト #22](https://github.com/kiraemon/japan-stock-trading-lab/pull/22)
+
+### 実行例
+
 ```sh
 go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo prepare
 go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo inspect
@@ -35,14 +50,10 @@ go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo inspe
 go run ./cmd/kabu-research paper-recovery -dir data/research/recovery-demo -request data/research/confirmation.json apply
 ```
 
-残高0株を照合するときは、`cumulative_filled` を100、`resolved_state` を `filled` にし、観測値を `"observed_position_quantity":0` と明示します。観測値が欠落するか算出値と一致しない場合、終了コード1を返し、照合待ちを維持します。
+残高0株を照合するときは、`cumulative_filled` を100、`resolved_state` を `filled` にし、観測値を `"observed_position_quantity":0` と明示します。
 
 残高30株を確定した後は、新しい要求ファイルに `{"id":"close-remaining","kind":"close","quantity":30}` を保存し、同様に `apply` で処理できます。正常時は `virtual_fill=30` と `open_quantity=0` を表示します。新規エントリーの停止は維持されます。同じ約定の再受信は `{"id":"repeat-exit-fill","kind":"repeat_fill","fill_event_id":"quote-fill-6"}` で確認できます。
 
-操作結果を記録フォルダの `attempt-*.json` に追加し、その確定位置を別フォルダの `head-*.json` に保存します。操作結果の表示は両方の保存後です。次回は記録を再生し、セッション・操作番号・ハッシュが確定位置と一致することを確認します。一致した状態で同じ操作IDと内容を送ると、記録済みの結果を返します。
-
-最後の操作記録が欠ける、確定位置が古い・別セッションのものである、または操作結果の保存後に確定位置を保存できない場合、`inspect` は `open_quantity=unknown` と、読めた範囲の `prefix_quantity` を表示します。`apply` は終了コード1で停止します。別保存に対応する前の旧版記録も同じように参照できます。
-
-フォルダを移したときは、別に維持した最新の確定位置を `-evidence-dir` で指定します。両方を同じ時点の古いコピーに戻すと、その戻りは検出できません。実行には、各フォルダでハードリンクを作成できるローカルファイルシステムが必要です。
+操作結果は記録フォルダの `attempt-*.json`、確定位置は別フォルダの `head-*.json` に保存します。フォルダを移したときは、別に維持した最新の確定位置を `-evidence-dir` で指定します。別保存に対応する前の旧版記録は、`inspect` で読めた範囲を参照できます。実行には、各フォルダでハードリンクを作成できるローカルファイルシステムが必要です。
 
 [ローカルでの実行手順](../how-to/verify-locally.md)
