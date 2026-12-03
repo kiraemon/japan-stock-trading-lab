@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/marketdata"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,5 +109,62 @@ func TestVWAPNoCrossDeadlineMissingAndPrefix(t *testing.T) {
 	d.Bars[10].TurnoverJPY = "0"
 	if _, e := VWAPExit(context.Background(), d, "long"); e == nil {
 		t.Fatal("invalid turnover admitted")
+	}
+}
+
+func TestRVOLSelectionRejectsIncompleteAndInconsistentInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func([]Opening) []Opening
+	}{
+		{"incomplete_universe", func(o []Opening) []Opening { return o[:29] }},
+		{"duplicated_liquidity_rank", func(o []Opening) []Opening { o[1].LiquidityRank = o[0].LiquidityRank; return o }},
+		{"missing_opening_with_ratio", func(o []Opening) []Opening { o[0].Available = false; return o }},
+		{"unknown_ratio", func(o []Opening) []Opening { o[0].RVOL = "unknown"; return o }},
+		{"negative_ratio", func(o []Opening) []Opening { o[0].RVOL = "-1/2"; return o }},
+		{"ratio_exceeds_representation_limit", func(o []Opening) []Opening { o[0].RVOL = strings.Repeat("1", 129); return o }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			openings := make([]Opening, 30)
+			for i := range openings {
+				openings[i] = Opening{Symbol: fmt.Sprintf("%04d@1", i), LiquidityRank: i + 1, Available: true, RVOL: "1"}
+			}
+			if got, err := Select(t.Context(), tc.change(openings)); err == nil || got != nil {
+				t.Fatalf("invalid openings produced %d selections, err=%v", len(got), err)
+			}
+		})
+	}
+}
+
+func TestVwapExitRejectsDuplicateTimestampAndInvalidOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		direction string
+		change    func(*marketdata.Day)
+	}{
+		{"unknown_direction", "unknown", func(*marketdata.Day) {}},
+		{"calendar_mismatch", "long", func(day *marketdata.Day) { day.Date = "2025-11-05" }},
+		{"date_not_canonical", "long", func(day *marketdata.Day) { day.Date = "2025-11-4" }},
+		{"duplicate_minute", "long", func(day *marketdata.Day) { day.Bars = append(day.Bars, day.Bars[0]) }},
+		{"cross_with_invalid_next_open", "long", func(day *marketdata.Day) { day.Bars[31].Open = 0 }},
+		{"fixed_exit_open_missing", "long", func(day *marketdata.Day) {
+			for i := 30; i < 60; i++ {
+				day.Bars[i].Close = 1010000
+			}
+			day.Bars = day.Bars[:60]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			day := exitDay()
+			tc.change(&day)
+			if got, err := VWAPExit(t.Context(), day, tc.direction); err == nil || got != (Exit{}) {
+				t.Fatalf("invalid price path produced an exit: %+v, %v", got, err)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := VWAPExit(ctx, exitDay(), "short"); err == nil || got != (Exit{}) {
+		t.Fatalf("canceled price path produced an exit: %+v, %v", got, err)
 	}
 }
