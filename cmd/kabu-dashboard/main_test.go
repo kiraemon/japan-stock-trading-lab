@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestArguments(t *testing.T) {
-	for _, args := range [][]string{{"-port", "0"}, {"-port", "180000"}, {"unexpected"}} {
+	for _, args := range [][]string{{"-port", "0"}, {"-port", "180000"}, {"-port", "not-a-number"}, {"unexpected"}} {
 		if err := run(context.Background(), args, &bytes.Buffer{}); err == nil {
 			t.Fatal("expected invalid argument")
 		}
@@ -25,6 +26,35 @@ func TestArguments(t *testing.T) {
 	if err := run(context.Background(), []string{"-h"}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type closedStartupOutput struct{}
+
+func (closedStartupOutput) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestDashboardRefusesOccupiedPortAndReleasesFailedStartup(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	address := occupied.Addr().(*net.TCPAddr)
+	args := []string{"-port", strconv.Itoa(address.Port), "-demo"}
+	var out bytes.Buffer
+	if err := run(t.Context(), args, &out); err == nil || !strings.Contains(err.Error(), "表示ポートを開けません") || out.Len() != 0 {
+		t.Fatalf("occupied port returned %q, %v", &out, err)
+	}
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), args, closedStartupOutput{}); err == nil || !strings.Contains(err.Error(), "起動情報を出力できません") {
+		t.Fatalf("failed startup announcement returned %v", err)
+	}
+	probe, err := net.Listen("tcp4", address.String())
+	if err != nil {
+		t.Fatalf("listener was not released: %v", err)
+	}
+	probe.Close()
 }
 
 type startupMessage chan string

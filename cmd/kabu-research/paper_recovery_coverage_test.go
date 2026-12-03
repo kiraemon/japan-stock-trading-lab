@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,62 @@ import (
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/features/papertrade"
 )
+
+func TestPaperRecoveryRejectsInvalidRequestsBeforeSaving(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "recovery")
+	if _, err := recoveryCoverageCLI(t, dir, "prepare"); err != nil {
+		t.Fatal(err)
+	}
+	readSaved := func(t *testing.T) map[string]string {
+		t.Helper()
+		result := make(map[string]string)
+		for _, folder := range []string{dir, dir + ".evidence"} {
+			entries, err := os.ReadDir(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				path := filepath.Join(folder, entry.Name())
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result[path] = string(raw)
+			}
+		}
+		return result
+	}
+	before := readSaved(t)
+	for _, tc := range []struct{ name, body, reason string }{
+		{"missing", "", "JSONの形式"},
+		{"incomplete", `{"id":`, "JSONの形式"},
+		{"duplicate_key", `{"id":"first","id":"last","kind":"close"}`, "JSONの形式"},
+		{"unknown_key", `{"id":"close","kind":"close","shares":1}`, "JSONの形式"},
+		{"trailing_value", `{"id":"close","kind":"close"} {}`, "JSONの形式"},
+		{"invalid_id", `{"id":"../close","kind":"close"}`, "一意のID"},
+		{"unsupported_action", `{"id":"close","kind":"cancel_all"}`, "reconcile / repeat_fill"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := filepath.Join(t.TempDir(), "request.json")
+			if tc.body != "" {
+				writeRecoveryCoverageInput(t, request, []byte(tc.body))
+			}
+			out, err := recoveryCoverageCLI(t, dir, "-request", request, "apply")
+			if err == nil || !strings.Contains(err.Error(), tc.reason) || out != "" {
+				t.Fatalf("invalid request returned %q, %v", out, err)
+			}
+			if !maps.Equal(before, readSaved(t)) {
+				t.Fatal("invalid request changed the recovery history or latest evidence")
+			}
+		})
+	}
+	out, err := recoveryCoverageCLI(t, dir, "inspect")
+	if err != nil || !strings.Contains(out, "open_quantity=60 position_known=false reconciliation_required=true") ||
+		!strings.Contains(out, "evidence_verified=true") {
+		t.Fatalf("invalid requests changed the observed recovery state: %q, %v", out, err)
+	}
+}
 
 func recoveryCoverageCLI(t *testing.T, dir string, args ...string) (string, error) {
 	t.Helper()

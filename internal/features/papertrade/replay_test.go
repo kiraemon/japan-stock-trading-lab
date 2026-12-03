@@ -162,3 +162,19 @@ func TestStrategyLedgerReplayQualityAndObservedDataAreNotPromoted(t *testing.T) 
 		t.Fatal("canceled context ignored")
 	}
 }
+
+func TestStrategyLedgerReplayStopsBeforeAnOrderWhenDayQualityIsPending(t *testing.T) {
+	d := backtest.Synthetic(r001.Long)
+	d.Days[0].Issues = []string{"synthetic source quality pending"}
+	r := replay(t, d, r001.Long, r001.A, papertrade.FullFill)
+	if r.Status != "stopped" || r.Reason != "day_quality_pending" || r.Observed != 0 || r.Decision != nil ||
+		len(r.Final.Orders) != 0 || r.Final.OpenQuantity != 0 || !r.Final.Halted || len(r.Final.Records) != 1 {
+		t.Fatalf("day-level quality failure reached the ledger: %+v", r)
+	}
+	d = backtest.Synthetic(r001.Long)
+	d.Source.SHA256 = "invalid"
+	report, err := papertrade.Replay(t.Context(), d, r001.Long, r001.A, papertrade.FullFill)
+	if err == nil || len(report.Days) != 0 {
+		t.Fatalf("invalid source metadata produced a replay result: %+v, %v", report, err)
+	}
+}
