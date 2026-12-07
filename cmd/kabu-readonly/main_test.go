@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/instanceguard"
@@ -178,45 +179,49 @@ func TestInvalidEndRejectedBeforeSessionOrPassword(t *testing.T) {
 func TestScheduledCLILifecycleAndCountLimit(t *testing.T) {
 	for _, explicitCount := range []bool{false, true} {
 		t.Run(map[bool]string{false: "until", true: "count first"}[explicitCount], func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			client := &observedSession{}
-			until := time.Now().Add(2 * time.Second)
-			args := []string{"-symbols", "7203@1", "-password-stdin", "-until", until.Format(time.RFC3339Nano), "-interval", "1h"}
-			planned := 10000
-			if explicitCount {
-				args = append(args, "-count", "1")
-				planned = 1
-			}
-			var output bytes.Buffer
-			err := runWithSession(context.Background(), args, strings.NewReader("synthetic-only\n"), &output, func(kabu.Environment) (session, error) { return client, nil })
-			status := telemetry.Observe("data", "test", time.Now())
-			wantState := "scheduled_end"
-			if explicitCount {
-				wantState = "completed"
-			}
-			if err != nil || !client.closed || status.State != wantState || status.Saved != 1 || status.Planned != planned {
-				t.Fatalf("state=%s saved=%d planned=%d err=%v", status.State, status.Saved, status.Planned, err)
-			}
-			if strings.Contains(output.String(), "終了日時に到達") == explicitCount {
-				t.Fatal("stop reason incorrect")
-			}
-			t.Log(output.String())
-			t.Logf("state=%s / saved=%d / maximum=%d / session_closed=%t", status.State, status.Saved, status.Planned, client.closed)
+			synctest.Test(t, func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				client := &observedSession{}
+				until := time.Now().Add(2 * time.Second)
+				args := []string{"-symbols", "7203@1", "-password-stdin", "-until", until.Format(time.RFC3339Nano), "-interval", "1h"}
+				planned := 10000
+				if explicitCount {
+					args = append(args, "-count", "1")
+					planned = 1
+				}
+				var output bytes.Buffer
+				err := runWithSession(context.Background(), args, strings.NewReader("synthetic-only\n"), &output, func(kabu.Environment) (session, error) { return client, nil })
+				status := telemetry.Observe("data", "test", time.Now())
+				wantState := "scheduled_end"
+				if explicitCount {
+					wantState = "completed"
+				}
+				if err != nil || !client.closed || status.State != wantState || status.Saved != 1 || status.Planned != planned {
+					t.Fatalf("state=%s saved=%d planned=%d err=%v", status.State, status.Saved, status.Planned, err)
+				}
+				if strings.Contains(output.String(), "終了日時に到達") == explicitCount {
+					t.Fatal("stop reason incorrect")
+				}
+				t.Log(output.String())
+				t.Logf("state=%s / saved=%d / maximum=%d / session_closed=%t", status.State, status.Saved, status.Planned, client.closed)
+			})
 		})
 	}
 }
 
 func TestScheduledReadSavesPartialAndClosesSession(t *testing.T) {
-	t.Chdir(t.TempDir())
-	client := &observedSession{waitRead: true}
-	var output bytes.Buffer
-	err := runWithSession(context.Background(), []string{"-symbols", "7203@1", "-password-stdin", "-until", time.Now().Add(time.Second).Format(time.RFC3339Nano)}, strings.NewReader("synthetic-only\n"), &output, func(kabu.Environment) (session, error) { return client, nil })
-	status := telemetry.Observe("data", "test", time.Now())
-	if err != nil || !client.closed || status.State != "scheduled_end" || status.Saved != 1 || !strings.Contains(output.String(), "complete=false / records=1") {
-		t.Fatalf("partial stop failed: state=%s saved=%d err=%v", status.State, status.Saved, err)
-	}
-	t.Log(output.String())
-	t.Logf("state=%s / saved=%d / session_closed=%t", status.State, status.Saved, client.closed)
+	synctest.Test(t, func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		client := &observedSession{waitRead: true}
+		var output bytes.Buffer
+		err := runWithSession(context.Background(), []string{"-symbols", "7203@1", "-password-stdin", "-until", time.Now().Add(time.Second).Format(time.RFC3339Nano)}, strings.NewReader("synthetic-only\n"), &output, func(kabu.Environment) (session, error) { return client, nil })
+		status := telemetry.Observe("data", "test", time.Now())
+		if err != nil || !client.closed || status.State != "scheduled_end" || status.Saved != 1 || !strings.Contains(output.String(), "complete=false / records=1") {
+			t.Fatalf("partial stop failed: state=%s saved=%d err=%v", status.State, status.Saved, err)
+		}
+		t.Log(output.String())
+		t.Logf("state=%s / saved=%d / session_closed=%t", status.State, status.Saved, client.closed)
+	})
 }
 
 type historySession struct {
