@@ -54,11 +54,11 @@ func TestOfficialORBInputsRejectInvalidEvidenceBeforePublishing(t *testing.T) {
 	}
 }
 
-type orbOutputFailure struct {
+type researchOutputFailure struct {
 	prefix string
 }
 
-func (w orbOutputFailure) Write(p []byte) (int, error) {
+func (w researchOutputFailure) Write(p []byte) (int, error) {
 	if bytes.HasPrefix(p, []byte(w.prefix)) {
 		return 0, io.ErrClosedPipe
 	}
@@ -80,7 +80,7 @@ func TestOfficialORBOutputFailurePreservesSavedInputsAndReport(t *testing.T) {
 			manifest.CalendarFile = calendarPath
 			manifest.OpeningPolicy = prepareorb.JQuantsPrefixPolicy
 			inputRaw := writeS01FixtureJSON(t, "inputs/orb.json", manifest)
-			err = run(t.Context(), []string{"orb-input-check", "-input", "inputs/orb.json"}, orbOutputFailure{tc.prefix})
+			err = run(t.Context(), []string{"orb-input-check", "-input", "inputs/orb.json"}, researchOutputFailure{tc.prefix})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("lost console error: %v", err)
 			}
