@@ -24,13 +24,17 @@ type Clock interface {
 type WallClock struct{}
 
 func (WallClock) Now() time.Time { return time.Now().UTC() }
-func (WallClock) WaitUntil(ctx context.Context, at time.Time) error {
-	previous := time.Now().UTC()
+func (clock WallClock) WaitUntil(ctx context.Context, at time.Time) error {
+	return waitForWallTime(ctx, at, clock.Now)
+}
+
+func waitForWallTime(ctx context.Context, at time.Time, readClock func() time.Time) error {
+	previous := readClock()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		now := time.Now().UTC()
+		now := readClock()
 		if now.Before(previous) {
 			return errors.New("毎分履歴の待機中に時計逆行を検出しました")
 		}

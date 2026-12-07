@@ -71,6 +71,10 @@ func Capture(ctx context.Context, client Reader, environment kabu.Environment, s
 // capture is also used by the aligned owner. The clock and metadata observer
 // allow timing tests without a second API client or different archive schema.
 func capture(ctx context.Context, client Reader, environment kabu.Environment, symbols []string, directory string, out io.Writer, now func() time.Time, observe func(CaptureTiming) error) error {
+	return captureWithArchiveWriter(ctx, client, environment, symbols, directory, out, now, observe, save)
+}
+
+func captureWithArchiveWriter(ctx context.Context, client Reader, environment kabu.Environment, symbols []string, directory string, out io.Writer, now func() time.Time, observe func(CaptureTiming) error, writeArchive func(string, Archive) (string, error)) error {
 	if (environment != kabu.Test && environment != kabu.Production) || len(symbols) < 1 || len(symbols) > 10 {
 		return errors.New("履歴取得はtest/production、1〜10銘柄で指定してください")
 	}
@@ -105,7 +109,7 @@ func capture(ctx context.Context, client Reader, environment kabu.Environment, s
 		}
 		a.Complete = err == nil
 		a.Analysis = Analyze(a)
-		path, saveErr := save(directory, a)
+		path, saveErr := writeArchive(directory, a)
 		if saveErr != nil {
 			return saveErr
 		}
