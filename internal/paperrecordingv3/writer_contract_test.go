@@ -3,6 +3,8 @@ package paperrecordingv3
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -53,5 +55,27 @@ func TestInvalidSnapshotCannotCertifyCompletionOfSealedRecording(t *testing.T) {
 	var failure *Failure
 	if _, err := writer.Stop("repeat", summary, []byte(`{}`), true); !errors.As(err, &failure) || failure.Code != "already_stopped" {
 		t.Fatalf("second stop returned %v", err)
+	}
+}
+
+func TestStopPreservesExistingEmergencyEvidence(t *testing.T) {
+	dir, writer := newSmall(t, smallOptions())
+	appendN(t, writer, 1)
+	emergency := filepath.Join(dir, "emergency-1.json")
+	original := []byte(`{"synthetic_existing":"untouched"}`)
+	if err := os.WriteFile(emergency, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := writer.Stop("normal", Summary{AppliedSequence: 1}, []byte(`{}`), true)
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != "io_open" {
+		t.Fatalf("stop did not report the failed emergency publication: %v", err)
+	}
+	if after, err := os.ReadFile(emergency); err != nil || !bytes.Equal(after, original) {
+		t.Fatalf("stop overwrote existing emergency evidence: %q, %v", after, err)
+	}
+	if r := Recover(dir, RecoverOptions{}); r.Issue != "terminal_durability_or_emergency_unconfirmed" ||
+		!r.StorageSealed || r.VerifiedSequence != 1 || r.RunComplete || r.RestartAllowed {
+		t.Fatalf("terminal was accepted without independent emergency evidence: %+v", r)
 	}
 }

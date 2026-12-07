@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"hash"
 	"os"
 	"path/filepath"
@@ -41,7 +40,7 @@ func New(dir, session, model string, config []byte, o Options) (*Writer, error) 
 	}
 	w := &Writer{dir: dir, options: o, header: Header{Version, session, model, Hash(config), o.Limits}}
 	// Control and reserve are independent of the raw quota. No existing session is reopened.
-	if e = w.saveEmergency("emergency-0.json", Emergency{Version: Version, Session: session, Reason: "not_finalized"}, true); e != nil {
+	if e = w.saveEmergency("emergency-0.json", Emergency{Version: Version, Session: session, Reason: "not_finalized"}); e != nil {
 		return w, e
 	}
 	if e = w.reserve(); e != nil {
@@ -259,16 +258,13 @@ func (w *Writer) Append(sequence uint64, kind string, event, raw []byte) error {
 	w.count++
 	return nil
 }
-func (w *Writer) saveEmergency(name string, v Emergency, exclusive bool) error {
+func (w *Writer) saveEmergency(name string, v Emergency) error {
 	raw, e := controlBytes(v, EmergencyBytes)
 	if e != nil {
 		return e
 	}
 	raw = append(raw, bytes.Repeat([]byte{' '}, EmergencyBytes-len(raw))...)
-	if exclusive {
-		return w.writeExclusive(name, raw, EmergencyBytes)
-	}
-	return errors.New("emergency overwrite forbidden")
+	return w.writeExclusive(name, raw, EmergencyBytes)
 }
 
 // Stop never appends a raw event. Even a cap/failed footer cannot bypass report attempts.
@@ -318,7 +314,7 @@ func (w *Writer) Stop(reason string, summary Summary, snapshot []byte, runComple
 	if e != nil {
 		em.ReportError = e.Error()
 	}
-	emErr := w.saveEmergency("emergency-1.json", em, true)
+	emErr := w.saveEmergency("emergency-1.json", em)
 	if e != nil {
 		return terminal, e
 	}
