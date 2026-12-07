@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -25,35 +27,95 @@ func fixture(t *testing.T, handler http.HandlerFunc) *Client {
 	return client
 }
 
+type budgetTransport struct {
+	mu           sync.Mutex
+	times        []time.Time
+	dispatchTime func() time.Time
+}
+
+func (b *budgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	b.mu.Lock()
+	b.times = append(b.times, b.dispatchTime())
+	b.mu.Unlock()
+	body := `{}`
+	if req.URL.Path == "/kabusapi/token" {
+		body = `{"ResultCode":0,"Token":"test-only-token"}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func budgetClient(t *testing.T) (*Client, *budgetTransport) {
+	t.Helper()
+	client, err := newClient(Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &budgetTransport{dispatchTime: time.Now}
+	client.http.Transport = transport
+	t.Cleanup(client.Close)
+	return client, transport
+}
+
+func (b *budgetTransport) intervals(t *testing.T, requests int) []time.Duration {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.times) != requests {
+		t.Fatalf("requests=%d, want %d", len(b.times), requests)
+	}
+	gaps := make([]time.Duration, requests-1)
+	for i := range gaps {
+		gaps[i] = b.times[i+1].Sub(b.times[i])
+	}
+	return gaps
+}
+
+func (b *budgetTransport) checkSpacing(t *testing.T, expected ...time.Duration) {
+	t.Helper()
+	for i, got := range b.intervals(t, len(expected)+1) {
+		if want := expected[i]; got != want {
+			t.Errorf("request pair %d: spacing = %v, want %v", i, got, want)
+		}
+	}
+}
+
 func TestConcurrentReadsShareOneSendBudget(t *testing.T) {
-	var mu sync.Mutex
-	var starts []time.Time
-	client := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		starts = append(starts, time.Now())
-		mu.Unlock()
-		fmt.Fprint(w, `{}`)
-	})
+	client, transport := budgetClient(t)
 	client.token = "test-only-token"
+	// Compare the reservation made for each dispatch while the client lock is
+	// held. Scheduler or network latency after the reservation cannot skew it.
+	transport.dispatchTime = func() time.Time { return client.next }
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		wg.Go(func() {
-			if _, err := client.Cash(context.Background()); err != nil {
+			if _, err := client.Cash(t.Context()); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	wg.Wait()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(starts) != 4 {
-		t.Fatalf("requests=%d", len(starts))
-	}
-	for i := 1; i < len(starts); i++ {
-		if starts[i].Sub(starts[i-1]) < 225*time.Millisecond {
-			t.Fatal("concurrent requests bypassed budget")
+	for i, gap := range transport.intervals(t, 4) {
+		if gap < 250*time.Millisecond {
+			t.Errorf("request pair %d bypassed the shared budget: %v", i, gap)
 		}
 	}
+}
+
+func TestAuthenticationSharesReadBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, transport := budgetClient(t)
+		ctx := t.Context()
+		if err := client.Authenticate(ctx, "test-only-password"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Cash(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Margin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		transport.checkSpacing(t, 250*time.Millisecond, 250*time.Millisecond)
+	})
 }
 
 func TestReadOnlyBoundary(t *testing.T) {
@@ -72,10 +134,8 @@ func TestReadOnlyBoundary(t *testing.T) {
 
 func TestAuthenticationAndReads(t *testing.T) {
 	var calls []string
-	var starts []time.Time
 	client := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
-		starts = append(starts, time.Now())
 		if r.URL.Path == "/kabusapi/token" {
 			if r.Method != "POST" || r.Header.Get("X-API-KEY") != "" {
 				t.Error("bad authentication headers/method")
@@ -112,11 +172,6 @@ func TestAuthenticationAndReads(t *testing.T) {
 	}
 	if len(calls) != 6 {
 		t.Fatalf("got %d requests", len(calls))
-	}
-	for i := 1; i < len(starts); i++ {
-		if starts[i].Sub(starts[i-1]) < 225*time.Millisecond {
-			t.Fatal("rate limit spacing violated")
-		}
 	}
 }
 
@@ -210,26 +265,27 @@ func TestCallerDeadlinePreservedWithoutTransportDetails(t *testing.T) {
 	}
 }
 
-func TestHistoryHasDedicatedBudgetAndExactAllowlist(t *testing.T) {
-	var mu sync.Mutex
-	var starts []time.Time
-	client := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		starts = append(starts, time.Now())
-		mu.Unlock()
-		fmt.Fprint(w, `{}`)
-	})
-	client.token = "synthetic-only"
-	for range 3 {
-		if _, err := client.TimeAndSales(context.Background(), "7203@1"); err != nil {
+func TestHistoryHasDedicatedBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, transport := budgetClient(t)
+		client.token = "synthetic-only"
+		ctx := t.Context()
+		for range 2 {
+			if _, err := client.TimeAndSales(ctx, "0000@1"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Cash(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := client.TimeAndSales(ctx, "0000@1"); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for i := 1; i < len(starts); i++ {
-		if starts[i].Sub(starts[i-1]) < 950*time.Millisecond {
-			t.Fatal("history exceeded conservative budget")
-		}
-	}
+		transport.checkSpacing(t, 250*time.Millisecond, 750*time.Millisecond, 250*time.Millisecond, 750*time.Millisecond)
+	})
+}
+
+func TestHistoryHasExactAllowlist(t *testing.T) {
 	for _, path := range []string{"/timeandsales/7203@1?after=1", "/timeandsales/7203@1/../sendorder", "/timeandsales/7203@9", "/timeandsales/"} {
 		if allowed("GET", path) {
 			t.Fatal("unsafe history path allowed")
