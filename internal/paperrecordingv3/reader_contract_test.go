@@ -1,8 +1,12 @@
 package paperrecordingv3
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +25,10 @@ func TestRecoveryRejectsFramesOutsideTheSealedSequence(t *testing.T) {
 		}},
 		{"extra_field", "record_json_or_schema_invalid", 1, func(lines [][]byte) [][]byte {
 			lines[2] = append([]byte(`{"unexpected":true,`), lines[2][1:]...)
+			return lines
+		}},
+		{"unknown_frame_type", "unknown_frame", 1, func(lines [][]byte) [][]byte {
+			lines[2] = []byte(`{"type":"unrecognized"}`)
 			return lines
 		}},
 		{"footer_body_missing", "footer_binding", 2, func(lines [][]byte) [][]byte {
@@ -54,6 +62,92 @@ func TestRecoveryRejectsFramesOutsideTheSealedSequence(t *testing.T) {
 				t.Fatalf("recovery changed the source under investigation: %v", err)
 			}
 		})
+	}
+}
+
+func TestReadLineEnforcesLimitAcrossBufferChunks(t *testing.T) {
+	line := append(bytes.Repeat([]byte("a"), 64), '\n')
+	reader := bufio.NewReaderSize(bytes.NewReader(line), 16)
+	got, err := readLine(reader, len(line))
+	if err != nil || !bytes.Equal(got, line) {
+		t.Fatalf("line exactly at the limit was not preserved: %q, %v", got, err)
+	}
+	if got, err := readLine(reader, len(line)); len(got) != 0 || err != io.EOF {
+		t.Fatalf("expected EOF after the trailing newline: %q, %v", got, err)
+	}
+
+	reader = bufio.NewReaderSize(bytes.NewReader(line), 16)
+	var failure *Failure
+	if got, err := readLine(reader, len(line)-1); got != nil || !errors.As(err, &failure) || failure.Code != "line_limit" {
+		t.Fatalf("line beyond the limit was accepted: %q, %v", got, err)
+	}
+}
+
+func TestRecoveryRejectsInventoryWithoutSegments(t *testing.T) {
+	dir, writer := newSmall(t, smallOptions())
+	appendN(t, writer, 1)
+	finish(t, writer)
+	path := filepath.Join(dir, segmentName(1))
+	if err := os.Rename(path, path+".fixture"); err != nil {
+		t.Fatal(err)
+	}
+	recovery := Recover(dir, RecoverOptions{Apply: func(Body) error {
+		t.Fatal("event was applied without a segment")
+		return nil
+	}})
+	if recovery.Issue != "segment_missing" || recovery.VerifiedSequence != 0 ||
+		recovery.ClosedSegments != 0 || recovery.StorageSealed || recovery.RunComplete || recovery.RestartAllowed {
+		t.Fatalf("control files alone certified the session: %+v", recovery)
+	}
+}
+
+func TestRecoveryBoundsUnrecognizedInventoryEntries(t *testing.T) {
+	dir, writer := newSmall(t, smallOptions())
+	appendN(t, writer, 1)
+	finish(t, writer)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(entries); i < 1024; i++ {
+		if err := os.Mkdir(filepath.Join(dir, fmt.Sprintf("unrecognized-%04d", i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := Recover(dir, RecoverOptions{}); r.Issue != "" || !r.RunComplete || r.VerifiedSequence != 1 {
+		t.Fatalf("inventory at the limit did not recover: %+v", r)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "unrecognized-over-limit"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if r := Recover(dir, RecoverOptions{}); r.Issue != "directory_entry_limit" || r.VerifiedSequence != 0 || r.StorageSealed || r.RunComplete {
+		t.Fatalf("oversized inventory reached the segment reader: %+v", r)
+	}
+}
+
+func TestSegmentScannerEnforcesAggregateBytesBeforeCertifyingFooter(t *testing.T) {
+	dir, writer := newSmall(t, smallOptions())
+	appendN(t, writer, 1)
+	finish(t, writer)
+	header, _, headerSHA, err := ReadHeader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, segmentName(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header.Limits.RawBytes = info.Size()
+	verified := Recovery{LastRecord: headerSHA}
+	if segment, issue := scanSegment(dir, header, 1, "", &verified, RecoverOptions{}); issue != "" ||
+		segment.Bytes != info.Size() || verified.VerifiedSequence != 1 {
+		t.Fatalf("segment exactly at aggregate limit did not verify: %+v, %q", verified, issue)
+	}
+	header.Limits.RawBytes--
+	verified = Recovery{LastRecord: headerSHA}
+	if segment, issue := scanSegment(dir, header, 1, "", &verified, RecoverOptions{}); issue != "segment_or_raw_limit" ||
+		segment != (Segment{}) || verified.VerifiedSequence != 1 || verified.VerifiedBytes >= info.Size() {
+		t.Fatalf("footer beyond aggregate limit certified a segment: %+v, %q", verified, issue)
 	}
 }
 
