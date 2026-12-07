@@ -1,11 +1,12 @@
 """Check that the two coverage metrics apply the same exclusions."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from go_coverage import ARCHIVED_RESEARCH, ROOT, scoped_branches, statement_coverage, statement_exclusions
+from go_coverage import ARCHIVED_RESEARCH, ROOT, scoped_branches, statement_coverage, statement_exclusions, verify_paper_demo_record
 
 
 class CoverageScopeTests(unittest.TestCase):
@@ -86,3 +87,27 @@ class CoverageScopeTests(unittest.TestCase):
                 scoped_branches(profile, source, {"study.go"}, (2, 6))
             with self.assertRaisesRegex(ValueError, "Unexpected gobco source position"):
                 scoped_branches(profile, {"study.go"}, {"study.go"}, (3, 6))
+
+    def test_compiled_paper_demo_requires_its_revision_and_artifact_hashes(self):
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifacts = directory / "data" / "research"
+            artifacts.mkdir(parents=True)
+            source = artifacts / "synthetic-ledger-events-test.json"
+            report = artifacts / "paper-simulation-test.json"
+            record = artifacts / "research-run-test.json"
+            source.write_bytes(b'{"events": []}\n')
+            report.write_bytes(b'{"cases": []}\n')
+            revision = "a" * 40
+            manifest = {
+                "command": "paper-demo", "code_revision": revision, "working_tree_at_build": "false",
+                "input_file": source.name, "input_sha256": sha256(source.read_bytes()).hexdigest(),
+                "report_file": report.name, "report_sha256": sha256(report.read_bytes()).hexdigest(),
+            }
+            record.write_text(json.dumps(manifest), encoding="utf-8")
+            verify_paper_demo_record(directory, revision)
+            with self.assertRaisesRegex(RuntimeError, "build revision"):
+                verify_paper_demo_record(directory, "b" * 40)
+            report.write_bytes(b'{"cases": [1]}\n')
+            with self.assertRaisesRegex(RuntimeError, "artifact hashes"):
+                verify_paper_demo_record(directory, revision)
