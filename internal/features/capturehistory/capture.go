@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/kabu"
@@ -234,38 +233,5 @@ func Analyze(a Archive) Analysis {
 }
 
 func save(directory string, a Archive) (string, error) {
-	if os.MkdirAll(directory, 0700) != nil {
-		return "", errors.New("履歴保存先を作成できません")
-	}
-	f, err := os.CreateTemp(directory, ".history-*.tmp")
-	if err != nil {
-		return "", errors.New("履歴ファイルを作成できません")
-	}
-	path := f.Name()
-	defer os.Remove(path)
-	if json.NewEncoder(f).Encode(a) != nil {
-		f.Close()
-		return "", errors.New("履歴JSONを生成できません")
-	}
-	if f.Sync() != nil {
-		f.Close()
-		return "", errors.New("履歴JSONを同期できません")
-	}
-	if f.Close() != nil {
-		return "", errors.New("履歴JSONを閉じられません")
-	}
-	final := filepath.Join(directory, strings.TrimPrefix(strings.TrimSuffix(filepath.Base(path), ".tmp"), ".")+".json")
-	if err := os.Rename(path, final); err != nil {
-		return "", fileFinalizeError("履歴JSONを確定できません", err)
-	}
-	return final, nil
-}
-
-// Retain the numeric cause without exposing a PathError's filenames or body.
-func fileFinalizeError(message string, err error) error {
-	var code syscall.Errno
-	if errors.As(err, &code) {
-		return fmt.Errorf("%s（OSコード=%d）", message, uint64(code))
-	}
-	return errors.New(message)
+	return systemCaptureFiles.publish(directory, a, historyPublication)
 }

@@ -2,13 +2,9 @@ package capturehistory
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/kabu"
@@ -277,29 +273,5 @@ func RunAligned(ctx context.Context, reader Reader, options AlignedOptions, out 
 }
 
 func saveAlignedRound(directory string, round AlignedRound) (string, error) {
-	if os.MkdirAll(directory, 0700) != nil {
-		return "", errors.New("毎分履歴の記録先を作成できません")
-	}
-	f, err := os.CreateTemp(directory, ".aligned-*.tmp")
-	if err != nil {
-		return "", errors.New("毎分履歴の記録を作成できません")
-	}
-	temporary := f.Name()
-	defer os.Remove(temporary)
-	if json.NewEncoder(f).Encode(round) != nil {
-		f.Close()
-		return "", errors.New("毎分履歴の記録を生成できません")
-	}
-	if f.Sync() != nil {
-		f.Close()
-		return "", errors.New("毎分履歴の記録を同期できません")
-	}
-	if f.Close() != nil {
-		return "", errors.New("毎分履歴の記録を閉じられません")
-	}
-	path := filepath.Join(directory, strings.TrimPrefix(strings.TrimSuffix(filepath.Base(temporary), ".tmp"), ".")+".json")
-	if err := os.Rename(temporary, path); err != nil {
-		return "", fileFinalizeError("毎分履歴の記録を確定できません", err)
-	}
-	return path, nil
+	return systemCaptureFiles.publish(directory, round, alignedPublication)
 }
