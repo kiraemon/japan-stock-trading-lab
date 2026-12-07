@@ -85,19 +85,23 @@ func start(parent context.Context, root, environment string, planned int, interv
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.mu.Lock()
-				if s.failure == nil {
-					s.record.UpdatedAt = time.Now().UTC()
-					if err := write(filepath.Join(s.root, "runtime", environment+".json"), s.record); err != nil {
-						s.failure = err
-						s.cancel()
-					}
-				}
-				s.mu.Unlock()
+				s.heartbeat()
 			}
 		}
 	}()
 	return s, nil
+}
+
+func (s *Session) heartbeat() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure == nil {
+		s.record.UpdatedAt = time.Now().UTC()
+		if err := write(filepath.Join(s.root, "runtime", s.record.Environment+".json"), s.record); err != nil {
+			s.failure = err
+			s.cancel()
+		}
+	}
 }
 
 func (s *Session) Context() context.Context { return s.ctx }

@@ -97,3 +97,38 @@ func TestFinishRejectsUnknownStatusWithoutPublishingATerminalRecord(t *testing.T
 		t.Fatalf("an invalid transition produced a summary: %v, %v", paths, err)
 	}
 }
+
+func TestHeartbeatAlreadyScheduledAtFailureCannotRepublishActiveState(t *testing.T) {
+	root := t.TempDir()
+	s, err := start(t.Context(), root, "test", 1, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Finish("interrupted") })
+	path := filepath.Join(root, "runtime", "test.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	failure := s.Phase("collecting")
+	if failure == nil || !errors.Is(s.Context().Err(), context.Canceled) {
+		t.Fatalf("status write did not cancel work: %v", failure)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// A ticker case selected before cancellation can reach the heartbeat
+	// after the write above has failed and released the session lock.
+	s.heartbeat()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("late heartbeat recreated runtime status: %v", err)
+	}
+	if err := s.Finish("completed"); !errors.Is(err, failure) {
+		t.Fatalf("late heartbeat displaced the original failure: %v", err)
+	}
+	if got := Observe(root, "test", time.Now()); got.State != "failed" {
+		t.Fatalf("failure published as a healthy session: %+v", got)
+	}
+}
