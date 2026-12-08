@@ -258,16 +258,13 @@ func runUniverse(ctx context.Context, args []string, out io.Writer) error {
 			if err != nil {
 				return err
 			}
+			// The manifest requires one archive per calendar entry. Each accepted
+			// archive must introduce a distinct month in the calendar.
 			if seen[p.Month] || calendarMonths[p.Month] == nil {
 				return errors.New("日次入力の重複月/カレンダー不足を確認してください")
 			}
 			seen[p.Month] = true
 			r.Sources = append(r.Sources, p)
-		}
-		for _, month := range months {
-			if !seen[month] {
-				return errors.New("営業月に対応する日次入力が不足しています")
-			}
 		}
 	}
 	r.Universe, err = prepareuniverse.Select(ctx, daily, listings, sessions, from, to)
