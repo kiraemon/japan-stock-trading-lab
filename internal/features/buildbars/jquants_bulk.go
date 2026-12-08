@@ -18,6 +18,8 @@ type csvLineLimit struct {
 	sinceNewline int
 }
 
+const bulkExpandedLimit int64 = 4 << 30
+
 func (r *csvLineLimit) Read(p []byte) (int, error) {
 	n, err := r.input.Read(p)
 	for i, b := range p[:n] {
@@ -37,16 +39,16 @@ func (r *csvLineLimit) Read(p []byte) (int, error) {
 // verifies the compressed bytes against sourceSHA and keeps the original gzip.
 // Unselected rows are structurally read but their market values are not audited.
 func FromJQuantsBulkCSV(ctx context.Context, input io.Reader, sourceSHA, month string, captured time.Time, symbols []string) ([]marketdata.Dataset, error) {
-	return fromJQuantsBulkCSV(ctx, input, sourceSHA, month, captured, symbols, false)
+	return fromJQuantsBulkCSV(ctx, input, sourceSHA, month, captured, symbols, false, bulkExpandedLimit)
 }
 
 // FromJQuantsBulkCSVWithTurnover is an explicit additional contract. Selected
 // 2024-11-01 rows are counted as unsupported, never silently re-timed or filled.
 func FromJQuantsBulkCSVWithTurnover(ctx context.Context, input io.Reader, sourceSHA, month string, captured time.Time, symbols []string) ([]marketdata.Dataset, error) {
-	return fromJQuantsBulkCSV(ctx, input, sourceSHA, month, captured, symbols, true)
+	return fromJQuantsBulkCSV(ctx, input, sourceSHA, month, captured, symbols, true, bulkExpandedLimit)
 }
 
-func fromJQuantsBulkCSV(ctx context.Context, input io.Reader, sourceSHA, month string, captured time.Time, symbols []string, turnover bool) ([]marketdata.Dataset, error) {
+func fromJQuantsBulkCSV(ctx context.Context, input io.Reader, sourceSHA, month string, captured time.Time, symbols []string, turnover bool, expandedLimit int64) ([]marketdata.Dataset, error) {
 	first, err := time.Parse("2006-01", month)
 	minimum := "2024-12"
 	if turnover {
@@ -65,7 +67,7 @@ func fromJQuantsBulkCSV(ctx context.Context, input io.Reader, sourceSHA, month s
 		}
 		byCode[code] = []jqRow{}
 	}
-	limited := &io.LimitedReader{R: input, N: (4 << 30) + 1}
+	limited := &io.LimitedReader{R: input, N: expandedLimit + 1}
 	r := csv.NewReader(&csvLineLimit{input: limited})
 	r.FieldsPerRecord = 9
 	r.ReuseRecord = true
