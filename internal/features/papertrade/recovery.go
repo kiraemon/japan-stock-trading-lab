@@ -47,6 +47,13 @@ func StartRecoveryDemo() (*Simulator, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := seedRecoveryDemo(s, s.Apply, NewQuoteExecution(s).TryFill); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func seedRecoveryDemo(s *Simulator, apply func(Event) Outcome, tryFill func(string, time.Time, marketdata.Quote) QuoteFill) error {
 	for _, event := range []Event{
 		syntheticIntent("entry-intent", "open_intent", "entry", 0, 100),
 		syntheticEvent("entry-accepted", "accepted", "entry", 0),
@@ -54,23 +61,23 @@ func StartRecoveryDemo() (*Simulator, error) {
 		syntheticIntent("exit-intent", "close_intent", "exit", 2, 100),
 		syntheticEvent("exit-accepted", "accepted", "exit", 2),
 	} {
-		if !s.Apply(event).Accepted {
-			return nil, errors.New("合成注文を台帳に記録できません")
+		if !apply(event).Accepted {
+			return errors.New("合成注文を台帳に記録できません")
 		}
 	}
 	quote := recoveryQuote(s.lastAt.Add(time.Second), 40)
-	if fill := NewQuoteExecution(s).TryFill("exit", quote.ReceivedAt, quote); !fill.Filled || fill.Delta != 40 {
-		return nil, errors.New("最初の仮想決済を記録できません")
+	if fill := tryFill("exit", quote.ReceivedAt, quote); !fill.Filled || fill.Delta != 40 {
+		return errors.New("最初の仮想決済を記録できません")
 	}
 	for _, event := range []Event{
 		syntheticEvent("exit-unknown", "transport_unknown", "exit", 4),
 		syntheticEvent("stop", "stop", "", 4),
 	} {
-		if !s.Apply(event).Accepted {
-			return nil, errors.New("合成停止を台帳に記録できません")
+		if !apply(event).Accepted {
+			return errors.New("合成停止を台帳に記録できません")
 		}
 	}
-	return s, nil
+	return nil
 }
 
 // ApplyRecovery never starts a strategy or sends an order. The caller durably
@@ -116,6 +123,10 @@ func (s *Simulator) ApplyRecovery(request RecoveryRequest) (RecoveryResult, erro
 }
 
 func (s *Simulator) closeDuringRecovery(at time.Time, quantity int64) (RecoveryResult, error) {
+	return s.closeDuringRecoveryWith(at, quantity, s.Apply, NewQuoteExecution(s).tryFill)
+}
+
+func (s *Simulator) closeDuringRecoveryWith(at time.Time, quantity int64, apply func(Event) Outcome, tryFill func(string, time.Time, marketdata.Quote, bool) QuoteFill) (RecoveryResult, error) {
 	if s.reconcile {
 		return RecoveryResult{Outcome: Outcome{Reason: "reconciliation_required"}}, nil
 	}
@@ -125,14 +136,14 @@ func (s *Simulator) closeDuringRecovery(at time.Time, quantity int64) (RecoveryR
 	intent := s.recoveryEvent(at, "close_intent", "")
 	intent.OrderID = intent.ID
 	intent.Quantity = quantity
-	if out := s.Apply(intent); !out.Accepted {
+	if out := apply(intent); !out.Accepted {
 		return RecoveryResult{Outcome: out}, nil
 	}
-	if !s.Apply(s.recoveryEvent(at, "accepted", intent.OrderID)).Accepted {
+	if !apply(s.recoveryEvent(at, "accepted", intent.OrderID)).Accepted {
 		return RecoveryResult{}, errors.New("復旧時の仮想決済を受理できません")
 	}
 	q := recoveryQuote(at.Add(time.Second), quantity)
-	fill := NewQuoteExecution(s).tryFill(intent.OrderID, q.ReceivedAt, q, true)
+	fill := tryFill(intent.OrderID, q.ReceivedAt, q, true)
 	if !fill.Filled || fill.Delta != quantity {
 		return RecoveryResult{}, errors.New("復旧時の合成気配で指定数量を決済できません")
 	}
