@@ -193,13 +193,25 @@ func (c *client) download(ctx context.Context, dir string, file *File) error {
 	if resp.StatusCode != 200 || (resp.ContentLength >= 0 && resp.ContentLength != file.Size) {
 		return errors.New("bulkファイルの応答/サイズが一覧と一致しません")
 	}
-	f, err := os.CreateTemp(dir, ".bulk-*.tmp")
+	return saveBulkDownload(dir, file, resp.Body, func(dir, pattern string) (bulkTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+type bulkTempFile interface {
+	io.WriteCloser
+	Name() string
+	Sync() error
+}
+
+func saveBulkDownload(dir string, file *File, body io.Reader, createTemp func(dir, pattern string) (bulkTempFile, error)) error {
+	f, err := createTemp(dir, ".bulk-*.tmp")
 	if err != nil {
 		return errors.New("bulkファイルを保存できません")
 	}
 	defer os.Remove(f.Name())
 	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, file.Size+1))
+	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, file.Size+1))
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if copyErr != nil || syncErr != nil || closeErr != nil || n != file.Size {
