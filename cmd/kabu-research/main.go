@@ -331,7 +331,20 @@ func readInput(path string) ([]byte, error) {
 	}
 	return raw, nil
 }
+
+type researchTempFile interface {
+	io.WriteCloser
+	Name() string
+	Sync() error
+}
+
 func save(prefix string, value any) (string, []byte, error) {
+	return saveWithTempFile(prefix, value, func(directory, pattern string) (researchTempFile, error) {
+		return os.CreateTemp(directory, pattern)
+	})
+}
+
+func saveWithTempFile(prefix string, value any, createTemp func(directory, pattern string) (researchTempFile, error)) (string, []byte, error) {
 	const directory = "data/research"
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -341,7 +354,7 @@ func save(prefix string, value any) (string, []byte, error) {
 	if os.MkdirAll(directory, 0700) != nil {
 		return "", nil, errors.New("研究保存先を作成できません")
 	}
-	f, err := os.CreateTemp(directory, "."+prefix+"-*.tmp")
+	f, err := createTemp(directory, "."+prefix+"-*.tmp")
 	if err != nil {
 		return "", nil, errors.New("研究ファイルを作成できません")
 	}
