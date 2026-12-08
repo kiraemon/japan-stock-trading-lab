@@ -58,8 +58,28 @@ func openCompressed(dir string, h Header, index int) (*gzipInput, error) {
 	return &gzipInput{g, br, f, a}, nil
 }
 
+type archiveFiles struct {
+	hash   func(string) (string, int64, error)
+	open   func(string) (io.ReadCloser, error)
+	create func(string) (File, error)
+}
+
+func systemArchiveFiles() archiveFiles {
+	return archiveFiles{
+		hash: HashFile,
+		open: func(path string) (io.ReadCloser, error) { return os.Open(path) },
+		create: func(path string) (File, error) {
+			return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		},
+	}
+}
+
 // ArchiveClosed preserves original raw. No automatic deletion or live/open compression.
 func ArchiveClosed(dir string, index int) error {
+	return archiveClosed(dir, index, systemArchiveFiles())
+}
+
+func archiveClosed(dir string, index int, files archiveFiles) error {
 	h, _, _, e := ReadHeader(dir)
 	if e != nil {
 		return e
@@ -75,17 +95,17 @@ func ArchiveClosed(dir string, index int) error {
 	}
 	seg := m.Segments[index-1]
 	source := filepath.Join(dir, segmentName(index))
-	digest, n, e := HashFile(source)
+	digest, n, e := files.hash(source)
 	if e != nil || n != seg.Bytes || digest != seg.SHA256 {
 		return fmt.Errorf("raw seal mismatch")
 	}
-	src, e := os.Open(source)
+	src, e := files.open(source)
 	if e != nil {
 		return e
 	}
 	defer src.Close()
 	dest := source + ".gz"
-	f, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, e := files.create(dest)
 	if e != nil {
 		return e
 	}
@@ -101,7 +121,7 @@ func ArchiveClosed(dir string, index int) error {
 	if copyErr != nil || closeErr != nil || syncErr != nil || fileErr != nil {
 		return fmt.Errorf("gzip save failed")
 	}
-	zipSHA, zipN, e := HashFile(dest)
+	zipSHA, zipN, e := files.hash(dest)
 	if e != nil {
 		return e
 	}
