@@ -149,6 +149,10 @@ func sessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, v
 	if err != nil {
 		return err
 	}
+	return runSessionDemo(ctx, out, direction, variant, inputs)
+}
+
+func runSessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, inputs []sessionCaseInput) error {
 	type result struct {
 		Name     string                      `json:"name"`
 		Passed   bool                        `json:"passed"`
