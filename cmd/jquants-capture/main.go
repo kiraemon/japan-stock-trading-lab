@@ -32,7 +32,7 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	services := captureServices{
 		verifyExecutable: verifyCaptureExecutable,
-		acquire:          acquireCaptureLock,
+		acquire:          func() (func(), error) { return acquireCaptureLock(captureLockName) },
 		reserve:          reserveCaptureInterval,
 		key:              credentials.JQuants,
 		captureMinute:    jquantscli.Capture,

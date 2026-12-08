@@ -21,8 +21,10 @@ type captureServices struct {
 	captureBulk      func(context.Context, string, string, string, jquantsbulk.Dataset, bool, bool) (jquantsbulk.Report, error)
 }
 
-func acquireCaptureLock() (func(), error) {
-	gate, err := instanceguard.Acquire("Global\\JapanStockAutotrader.JQuantsCapture.v1")
+const captureLockName = "Global\\JapanStockAutotrader.JQuantsCapture.v1"
+
+func acquireCaptureLock(name string) (func(), error) {
+	gate, err := instanceguard.Acquire(name)
 	if err != nil {
 		return nil, err
 	}
