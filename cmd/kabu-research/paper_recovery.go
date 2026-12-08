@@ -97,6 +97,10 @@ func runPaperRecovery(args []string, out io.Writer) error {
 }
 
 func applyPaperRecovery(dir, evidenceDir, requestPath string, history *paperRecoveryHistory, out io.Writer) error {
+	return applyPaperRecoveryWithPublisher(dir, evidenceDir, requestPath, history, out, publishPaperRecoveryEvidence)
+}
+
+func applyPaperRecoveryWithPublisher(dir, evidenceDir, requestPath string, history *paperRecoveryHistory, out io.Writer, publishHead func(dir, sessionID string, sequence int, head string) error) error {
 	if reason := verifyPaperRecoveryEvidence(dir, evidenceDir, history); reason != "" {
 		return fmt.Errorf("確定位置と照合できないため復旧操作を停止します (%s)", reason)
 	}
@@ -130,7 +134,7 @@ func applyPaperRecovery(dir, evidenceDir, requestPath string, history *paperReco
 		}
 		// A crash or failed write between these publications leaves a mismatch.
 		// Until both agree, a new invocation cannot publish another operation.
-		if err := publishPaperRecoveryEvidence(evidenceDir, history.sessionID, sequence, hash(raw)); err != nil {
+		if err := publishHead(evidenceDir, history.sessionID, sequence, hash(raw)); err != nil {
 			return fmt.Errorf("復旧操作の確定位置を保存できません: %w", err)
 		}
 	}
