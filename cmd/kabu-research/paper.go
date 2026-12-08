@@ -15,6 +15,10 @@ func paperDemo(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return publishPaperDemo(out, report, save)
+}
+
+func publishPaperDemo(out io.Writer, report papertrade.DemoReport, saveArtifact researchSaveFunc) error {
 	type scenarioInput struct {
 		Name          string             `json:"name"`
 		Direction     string             `json:"direction"`
@@ -29,17 +33,17 @@ func paperDemo(ctx context.Context, out io.Writer) error {
 		}
 		inputs = append(inputs, input)
 	}
-	inputPath, inputRaw, err := save("synthetic-ledger-events", inputs)
+	inputPath, inputRaw, err := saveArtifact("synthetic-ledger-events", inputs)
 	if err != nil {
 		return err
 	}
-	path, raw, err := save("paper-simulation", report)
+	path, raw, err := saveArtifact("paper-simulation", report)
 	if err != nil {
 		return err
 	}
 	settings := struct{ Version, Mode string }{papertrade.Version, report.Mode}
 	// A built-in scenario suite is the input, not a market/credential file.
-	manifest, err := recordRun("paper-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "paper-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
 	if err != nil {
 		return err
 	}

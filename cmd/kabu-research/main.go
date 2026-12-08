@@ -283,7 +283,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
+type researchSaveFunc func(string, any) (string, []byte, error)
+
 func recordRun(command, inputName string, raw []byte, sourceHash, path string, reportRaw []byte, settings any) (string, error) {
+	return recordRunWithSaver(save, command, inputName, raw, sourceHash, path, reportRaw, settings)
+}
+
+func recordRunWithSaver(saveArtifact researchSaveFunc, command, inputName string, raw []byte, sourceHash, path string, reportRaw []byte, settings any) (string, error) {
 	settingsRaw, _ := json.Marshal(settings)
 	manifest := struct {
 		Version        int             `json:"schema_version"`
@@ -311,7 +317,7 @@ func recordRun(command, inputName string, raw []byte, sourceHash, path string, r
 			}
 		}
 	}
-	manifestPath, _, err := save("research-run", manifest)
+	manifestPath, _, err := saveArtifact("research-run", manifest)
 	return manifestPath, err
 }
 func hash(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
