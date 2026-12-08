@@ -29,6 +29,10 @@ type paperRecoveryEvidence struct {
 }
 
 func preparePaperRecoveryFiles(dir, evidenceDir string, checkpoint []byte) error {
+	return preparePaperRecoveryFilesWithPublisher(dir, evidenceDir, checkpoint, publishPaperRecoveryFile)
+}
+
+func preparePaperRecoveryFilesWithPublisher(dir, evidenceDir string, checkpoint []byte, publish func(string, string, []byte) error) error {
 	if !separateRecoveryDirectories(dir, evidenceDir, false) {
 		return errors.New("復旧記録と確定位置は別々のフォルダに保存してください")
 	}
@@ -49,10 +53,10 @@ func preparePaperRecoveryFiles(dir, evidenceDir string, checkpoint []byte) error
 	if err != nil {
 		return err
 	}
-	if err := publishPaperRecoveryFile(dir, paperRecoveryCheckpoint, checkpoint); err != nil {
+	if err := publish(dir, paperRecoveryCheckpoint, checkpoint); err != nil {
 		return err
 	}
-	if err := publishPaperRecoveryFile(dir, paperRecoverySessionFile, raw); err != nil {
+	if err := publish(dir, paperRecoverySessionFile, raw); err != nil {
 		return err
 	}
 	return publishPaperRecoveryEvidence(evidenceDir, session.ID, 0, hash(raw))
