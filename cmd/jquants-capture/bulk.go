@@ -62,21 +62,9 @@ func (s captureServices) runBulk(ctx context.Context, root, month string, datase
 	if err != nil {
 		return errors.New("bulk記録を作成できません")
 	}
-	f, err := os.CreateTemp(directory, ".bulk-run-*.tmp")
+	final, err := saveCaptureReport(directory, raw, bulkReportFile)
 	if err != nil {
-		return errors.New("bulk記録を保存できません")
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.Write(raw)
-	syncErr := f.Sync()
-	closeErr := f.Close()
-	if writeErr != nil || syncErr != nil || closeErr != nil {
-		return errors.New("bulk記録の保存が未完了です")
-	}
-	base := filepath.Base(f.Name())
-	final := filepath.Join(directory, base[1:len(base)-4]+".json")
-	if os.Rename(f.Name(), final) != nil {
-		return errors.New("bulk記録を確定できません")
+		return err
 	}
 	var total int64
 	for _, f := range r.Files {

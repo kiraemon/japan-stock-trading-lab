@@ -141,22 +141,9 @@ func (s captureServices) run(ctx context.Context, args []string, out io.Writer) 
 	if err != nil {
 		return errors.New("取得データをJSONへ保存できません")
 	}
-	f, err := os.CreateTemp(directory, ".capture-*.tmp")
+	final, err := saveCaptureReport(directory, body, minuteReportFile)
 	if err != nil {
-		return errors.New("取得データの保存を開始できません")
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	_, writeErr := f.Write(body)
-	syncErr := f.Sync()
-	closeErr := f.Close()
-	if writeErr != nil || syncErr != nil || closeErr != nil {
-		return errors.New("取得データの保存に失敗しました")
-	}
-	base := filepath.Base(tmp)
-	final := filepath.Join(directory, base[1:len(base)-4]+".json")
-	if os.Rename(tmp, final) != nil {
-		return errors.New("取得ファイルを確定できません")
+		return err
 	}
 	_, err = fmt.Fprintf(out, "J-Quants取得: complete=%t / symbols=%d / api_requests=%d / last_status=%d / min_interval_ms=%d\n保存: %s\n", captureErr == nil, len(results), stats.Requests, stats.LastStatus, stats.IntervalMS, final)
 	if captureErr != nil {
