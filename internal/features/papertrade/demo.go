@@ -56,6 +56,10 @@ func syntheticFill(id, order string, second int, quantity int64) Event {
 }
 
 func Demo(ctx context.Context) (DemoReport, error) {
+	return demoWithCheckpoint(ctx, (*Simulator).Checkpoint, Restore)
+}
+
+func demoWithCheckpoint(ctx context.Context, checkpoint func(*Simulator) ([]byte, error), restore func([]byte) (*Simulator, error)) (DemoReport, error) {
 	r := DemoReport{Version: Version, Mode: "synthetic_quantity_ledger", Cases: []DemoCase{}}
 	reconciled := syntheticEvent("reconcile", "reconciled", "o", 2)
 	reconciled.ResolvedState = "canceled"
@@ -87,11 +91,11 @@ func Demo(ctx context.Context) (DemoReport, error) {
 				c.Passed = false
 			}
 			if i == spec.restartAfter {
-				raw, err := s.Checkpoint()
+				raw, err := checkpoint(s)
 				if err != nil {
 					return r, err
 				}
-				s, err = Restore(raw)
+				s, err = restore(raw)
 				if err != nil {
 					return r, err
 				}
@@ -102,11 +106,11 @@ func Demo(ctx context.Context) (DemoReport, error) {
 		if c.Final.OpenQuantity != want.quantity || c.Final.PositionKnown != want.known || c.Final.Halted != want.halted || c.Final.ActiveOrders != want.active || c.Final.CleanFinish != want.clean {
 			c.Passed = false
 		}
-		raw, err := s.Checkpoint()
+		raw, err := checkpoint(s)
 		if err != nil {
 			return r, err
 		}
-		other, err := Restore(raw)
+		other, err := restore(raw)
 		if err != nil {
 			return r, err
 		}
