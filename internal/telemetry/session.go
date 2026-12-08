@@ -179,11 +179,23 @@ func (s *Session) Finish(state string) error {
 	return s.failure
 }
 
+type statusTempFile interface {
+	io.WriteCloser
+	Name() string
+	Sync() error
+}
+
 func write(path string, value Record) error {
+	return writeWithTemp(path, value, func(directory, pattern string) (statusTempFile, error) {
+		return os.CreateTemp(directory, pattern)
+	})
+}
+
+func writeWithTemp(path string, value Record, createTemp func(directory, pattern string) (statusTempFile, error)) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return errors.New("状態記録の保存先を作成できません")
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".status-*.tmp")
+	f, err := createTemp(filepath.Dir(path), ".status-*.tmp")
 	if err != nil {
 		return errors.New("状態記録を作成できません")
 	}
