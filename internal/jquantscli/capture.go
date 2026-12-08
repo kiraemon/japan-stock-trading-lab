@@ -176,6 +176,10 @@ func (o *limitedOutput) Write(p []byte) (int, error) {
 // Capture owns one loopback bridge for the whole batch. The caller must acquire
 // an account-wide J-Quants gate before authentication. No auth/login commands run.
 func Capture(ctx context.Context, executable, key string, jobs []Job) ([]Result, Stats, error) {
+	return capture(ctx, executable, key, jobs, os.UserHomeDir, net.Listen)
+}
+
+func capture(ctx context.Context, executable, key string, jobs []Job, homeDir func() (string, error), listen func(string, string) (net.Listener, error)) ([]Result, Stats, error) {
 	if err := ValidateJobs(jobs); err != nil {
 		return nil, Stats{}, err
 	}
@@ -184,7 +188,7 @@ func Capture(ctx context.Context, executable, key string, jobs []Job) ([]Result,
 	}
 	// The official CLI prefers this plaintext file over its environment variable.
 	// Refuse it without reading or deleting it; never silently select another key.
-	home, err := os.UserHomeDir()
+	home, err := homeDir()
 	if err != nil {
 		return nil, Stats{}, errors.New("CLI認証保存先を確認できません")
 	}
@@ -192,14 +196,13 @@ func Capture(ctx context.Context, executable, key string, jobs []Job) ([]Result,
 		return nil, Stats{}, errors.New("既存CLIの認証ファイルがあるためキー選択を中止しました（内容は読み取りません）")
 	}
 	nonceBytes := make([]byte, 24)
-	if _, err := rand.Read(nonceBytes); err != nil {
-		return nil, Stats{}, errors.New("取得セッションを作成できません")
-	}
+	// With the required Go version Read fills the buffer or terminates.
+	rand.Read(nonceBytes)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
-	b := &bridge{key: key, nonce: hex.EncodeToString(nonceBytes), jobs: append([]Job{}, jobs...), interval: 1250 * time.Millisecond, budget: 32, stats: Stats{IntervalMS: 1250}, client: &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	b := &bridge{key: key, nonce: hex.EncodeToString(nonceBytes), jobs: append([]Job{}, jobs...), interval: 1250 * time.Millisecond, budget: 32, stats: Stats{IntervalMS: 1250}, client: newBridgeClient(transport)}
+	listener, err := listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, Stats{}, errors.New("取得窓口を起動できません")
 	}
@@ -230,6 +233,16 @@ func Capture(ctx context.Context, executable, key string, jobs []Job) ([]Result,
 		results = append(results, Result{Code: j.Code, From: j.From, To: j.To, Started: started, Captured: time.Now().UTC(), Data: json.RawMessage(output.data)})
 	}
 	return results, b.snapshot(), nil
+}
+
+func newBridgeClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport: transport,
+		Timeout:   30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("redirect refused")
+		},
+	}
 }
 
 func (b *bridge) snapshot() Stats { b.mu.Lock(); defer b.mu.Unlock(); return b.stats }
