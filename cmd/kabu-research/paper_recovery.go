@@ -269,7 +269,13 @@ func decodePaperRecovery(raw []byte, value any) error {
 // Publish only after writing and syncing the bytes. The hard link claims the
 // name without replacing an earlier receipt if two processes start together.
 func publishPaperRecoveryFile(dir, name string, raw []byte) error {
-	f, err := os.CreateTemp(dir, ".paper-recovery-*")
+	return publishPaperRecoveryFileWithTemp(dir, name, raw, func(dir, pattern string) (researchTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func publishPaperRecoveryFileWithTemp(dir, name string, raw []byte, createTemp func(string, string) (researchTempFile, error)) error {
+	f, err := createTemp(dir, ".paper-recovery-*")
 	if err != nil {
 		return errors.New("復旧記録を作成できません")
 	}
