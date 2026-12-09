@@ -27,6 +27,10 @@ func Handler(port int, load Loader, readRuntime func(string) Runtime) http.Handl
 	tmpl := template.Must(template.New("index.html").Funcs(template.FuncMap{
 		"clock": func(t time.Time) string { return t.In(time.FixedZone("JST", 9*3600)).Format("15:04:05") },
 	}).ParseFS(web, "web/index.html"))
+	return handlerWithTemplate(port, load, readRuntime, tmpl)
+}
+
+func handlerWithTemplate(port int, load Loader, readRuntime func(string) Runtime, tmpl *template.Template) http.Handler {
 	var mu sync.Mutex
 	cache := map[string]cached{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
