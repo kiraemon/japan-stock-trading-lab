@@ -44,7 +44,22 @@ func runWithSession(ctx context.Context, args []string, input io.Reader, output 
 	return runWithSessionClock(ctx, args, input, output, openSession, capturehistory.WallClock{})
 }
 
-func runWithSessionClock(ctx context.Context, args []string, input io.Reader, output io.Writer, openSession func(kabu.Environment) (session, error), clock capturehistory.Clock) (runErr error) {
+type collectionStatus interface {
+	Context() context.Context
+	Err() error
+	Phase(string) error
+	Saved(bool) error
+	Finish(string) error
+}
+
+func runWithSessionClock(ctx context.Context, args []string, input io.Reader, output io.Writer, openSession func(kabu.Environment) (session, error), clock capturehistory.Clock) error {
+	return runWithCollectionStatus(ctx, args, input, output, openSession, clock,
+		func(ctx context.Context, root, environment string, planned int) (collectionStatus, error) {
+			return telemetry.Start(ctx, root, environment, planned)
+		})
+}
+
+func runWithCollectionStatus(ctx context.Context, args []string, input io.Reader, output io.Writer, openSession func(kabu.Environment) (session, error), clock capturehistory.Clock, startStatus func(context.Context, string, string, int) (collectionStatus, error)) (runErr error) {
 	fs := flag.NewFlagSet("kabu-readonly", flag.ContinueOnError)
 	fs.SetOutput(output)
 	env := fs.String("environment", "test", "test (18081) または production (18080)")
@@ -176,7 +191,7 @@ func runWithSessionClock(ctx context.Context, args []string, input io.Reader, ou
 			return errors.New("履歴取得に対応していない接続です")
 		}
 	}
-	monitor, err := telemetry.Start(ctx, "data", *env, *count)
+	monitor, err := startStatus(ctx, "data", *env, *count)
 	if err != nil {
 		return err
 	}
