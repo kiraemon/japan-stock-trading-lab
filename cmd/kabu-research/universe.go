@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -101,13 +99,8 @@ func universeCSV(ctx context.Context, path, kind string, consume func(io.Reader,
 		return source, errors.New("日次原gzipを読み込めません")
 	}
 	defer file.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(file, f.Size+1))
-	if err != nil || n != f.Size || hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
-		return source, errors.New("日次原gzipのhash/容量が取得記録と一致しません")
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return source, errors.New("日次原gzipを再読込できません")
+	if err := rewindVerifiedArchive(file, f.Size, f.SHA256, "日次原gzip"); err != nil {
+		return source, err
 	}
 	z, err := gzip.NewReader(file)
 	if err != nil {
