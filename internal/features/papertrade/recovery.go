@@ -28,26 +28,38 @@ type RecoveryResult struct {
 	Fill *QuoteFill `json:"fill,omitempty"`
 }
 
-func (r RecoveryRequest) Validate() error {
+var errRecoveryKind = errors.New("復旧操作は reconcile / repeat_fill / open / close を指定してください")
+
+func (r RecoveryRequest) validateID() error {
 	if !idPattern.MatchString(r.ID) {
 		return errors.New("復旧操作には一意のIDを指定してください")
+	}
+	return nil
+}
+
+func (r RecoveryRequest) Validate() error {
+	if err := r.validateID(); err != nil {
+		return err
 	}
 	switch r.Kind {
 	case "reconcile", "repeat_fill", "open", "close":
 		return nil
 	default:
-		return errors.New("復旧操作は reconcile / repeat_fill / open / close を指定してください")
+		return errRecoveryKind
 	}
 }
 
-// StartRecoveryDemo creates the sole supported recovery case, with a real
+// StartRecoveryDemo creates the sole supported recovery case, with a
 // quote-model fill of 40 shares and an unknown outcome on the remaining 60.
 func StartRecoveryDemo() (*Simulator, error) {
-	s, err := New(strategy.Long)
-	if err != nil {
-		return nil, err
-	}
-	if err := seedRecoveryDemo(s, s.Apply, NewQuoteExecution(s).TryFill); err != nil {
+	return startRecoveryDemo(func(s *Simulator) error {
+		return seedRecoveryDemo(s, s.Apply, NewQuoteExecution(s).TryFill)
+	})
+}
+
+func startRecoveryDemo(seed func(*Simulator) error) (*Simulator, error) {
+	s := newSimulator(strategy.Long)
+	if err := seed(s); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -83,11 +95,14 @@ func seedRecoveryDemo(s *Simulator, apply func(Event) Outcome, tryFill func(stri
 // ApplyRecovery never starts a strategy or sends an order. The caller durably
 // records the request and outcome before reporting it to the operator.
 func (s *Simulator) ApplyRecovery(request RecoveryRequest) (RecoveryResult, error) {
-	if err := request.Validate(); err != nil {
-		return RecoveryResult{}, err
-	}
 	if !s.halted {
+		if err := request.Validate(); err != nil {
+			return RecoveryResult{}, err
+		}
 		return RecoveryResult{}, errors.New("停止した合成台帳が必要です")
+	}
+	if err := request.validateID(); err != nil {
+		return RecoveryResult{}, err
 	}
 	at := s.lastAt.Add(time.Second)
 	switch request.Kind {
@@ -118,7 +133,7 @@ func (s *Simulator) ApplyRecovery(request RecoveryRequest) (RecoveryResult, erro
 	case "close":
 		return s.closeDuringRecovery(at, request.Quantity)
 	default:
-		return RecoveryResult{}, errors.New("復旧操作を処理できません")
+		return RecoveryResult{}, errRecoveryKind
 	}
 }
 
