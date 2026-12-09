@@ -18,6 +18,10 @@ import (
 // order. finished_at is only a historical observation-time model; this command
 // never describes past market data as freshly received live input.
 func historyFeedCheck(ctx context.Context, out io.Writer, input, reference, symbol, environment string) error {
+	return historyFeedCheckWithSaver(ctx, out, input, reference, symbol, environment, save)
+}
+
+func historyFeedCheckWithSaver(ctx context.Context, out io.Writer, input, reference, symbol, environment string, saveArtifact researchSaveFunc) error {
 	if input == "" || reference == "" || symbol == "" {
 		return errors.New("history-feed-checkにはinput・reference・symbolを指定してください（取得順の2履歴）")
 	}
@@ -67,7 +71,7 @@ func historyFeedCheck(ctx context.Context, out io.Writer, input, reference, symb
 		report.Frames = append(report.Frames, frame{filepath.Base(path), hash(raw), dataset.Source.ReceivedAt, metadata.Finished, result})
 	}
 	report.Final = feed.Snapshot()
-	path, raw, err := save("history-minute-audit", report)
+	path, raw, err := saveArtifact("history-minute-audit", report)
 	if err != nil {
 		return err
 	}
@@ -77,7 +81,7 @@ func historyFeedCheck(ctx context.Context, out io.Writer, input, reference, symb
 		ReferenceFile, ReferenceSHA256          string
 		CloseLagSeconds, ArrivalDeadlineSeconds int
 	}{streambars.Version, buildbars.Version, report.ClockModel, report.Final.Config, filepath.Base(reference), report.Frames[1].SHA256, int(streambars.CloseLag.Seconds()), int(streambars.ArrivalDeadline.Seconds())}
-	manifest, err := recordRun("history-feed-check", filepath.Base(input), firstRaw, hash(firstRaw), path, raw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "history-feed-check", filepath.Base(input), firstRaw, hash(firstRaw), path, raw, settings)
 	if err != nil {
 		return err
 	}
