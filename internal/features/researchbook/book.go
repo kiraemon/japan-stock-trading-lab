@@ -266,10 +266,9 @@ func run(ctx context.Context, cases []Case, allSessions, partition []string, s S
 		if !a.Trade.EntryAt.Equal(b.Trade.EntryAt) {
 			return a.Trade.EntryAt.Before(b.Trade.EntryAt)
 		}
-		if a.Rank != b.Rank {
-			return a.Rank < b.Rank
-		}
-		return a.Symbol < b.Symbol
+		// At the same instant both rows have the same session date, for
+		// which rank uniqueness was validated before sorting.
+		return a.Rank < b.Rank
 	})
 	equity, peak, drawdown := integer(400000), integer(400000), integer(0)
 	totals := make([]*big.Rat, 6)

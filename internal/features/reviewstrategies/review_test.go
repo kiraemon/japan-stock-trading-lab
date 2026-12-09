@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/strategy/r001"
@@ -161,5 +162,56 @@ func TestAllMissingAndLargeIntegerArithmetic(t *testing.T) {
 	g := group(t, r.Groups, r001.A, r001.Long)
 	if *g.MeanTrade != "92233720368547758059990.000000" {
 		t.Fatal("integer arithmetic overflow")
+	}
+}
+
+func TestReviewRejectsSelectionOutsideFixedBounds(t *testing.T) {
+	dates, symbols, _ := fixture()
+	for _, tc := range []struct {
+		name           string
+		dates, symbols []string
+	}{
+		{"no dates", nil, symbols},
+		{"too many dates", make([]string, 501), symbols},
+		{"no symbols", dates, nil},
+		{"too many symbols", dates, make([]string, 51)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Review(t.Context(), tc.dates, tc.symbols, nil)
+			if err == nil || !strings.Contains(err.Error(), "比較対象の日付/銘柄数") ||
+				len(got.Groups) != 0 || len(got.Exclusions) != 0 || got.StrategyAdopted || got.TradingEligible {
+				t.Fatalf("invalid selection produced a comparison: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+type stopReviewDuringSensitivity struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+}
+
+func (c *stopReviewDuringSensitivity) Err() error {
+	if c.checks == 0 {
+		c.cancel()
+	} else {
+		c.checks--
+	}
+	return c.Context.Err()
+}
+
+func TestReviewCancellationDuringSensitivityKeepsIncompleteResultVisible(t *testing.T) {
+	dates, symbols, days := fixture()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// Validate every input and finish the first leave-one-out case before canceling.
+	ctrl := &stopReviewDuringSensitivity{Context: ctx, cancel: cancel, checks: len(days) + 1}
+	got, err := Review(ctrl, dates, symbols, days)
+	if err == nil || !strings.Contains(err.Error(), "戦略比較を中断") ||
+		len(got.Groups) == 0 || len(got.Exclusions) != 1 ||
+		got.Exclusions[0].Kind != "symbol" || got.Exclusions[0].Value != symbols[0] ||
+		got.StrategyAdopted || got.TradingEligible {
+		t.Fatalf("canceled sensitivity was lost or reported as a complete result: %+v, %v", got, err)
 	}
 }

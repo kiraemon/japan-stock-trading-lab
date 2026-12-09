@@ -77,3 +77,19 @@ func TestBookCancellationAfterValidationDoesNotCreateLedgerEntry(t *testing.T) {
 		t.Fatalf("canceled book produced a settled result: %+v, %v", r, err)
 	}
 }
+
+func TestBookOrdersSameInstantByDailyRankAndAllowsRankReuseAcrossDates(t *testing.T) {
+	first := testTrade("0001@1", 1, 6, 5000, 5050)
+	busy := testTrade("0000@1", 2, 6, 5000, 5050)
+	next := testTrade("0002@1", 1, 6, 5000, 5050)
+	next.Date = "2026-07-01"
+	next.Trade.EntryAt = next.Trade.EntryAt.AddDate(0, 0, 1)
+	next.Trade.ExitAt = next.Trade.ExitAt.AddDate(0, 0, 1)
+	dates := []string{first.Date, next.Date}
+	got, err := Run(t.Context(), []Case{next, busy, first}, dates, dates, standard())
+	if err != nil || got.Executed != 2 || got.Busy != 1 || len(got.Ledger) != 3 ||
+		got.Ledger[0].Symbol != first.Symbol || got.Ledger[1].Symbol != busy.Symbol ||
+		got.Ledger[1].Status != "skipped_busy" || got.Ledger[2].Symbol != next.Symbol {
+		t.Fatalf("date/rank ordering changed: %+v, %v", got, err)
+	}
+}
