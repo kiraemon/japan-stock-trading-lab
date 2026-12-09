@@ -139,8 +139,13 @@ func Diagnose(ctx context.Context, d marketdata.Dataset, date string, previous [
 		}
 		return r, nil
 	}
+	r.recordTrade(decision, days[date].Bars)
+	return r, nil
+}
+
+func (r *Report) recordTrade(decision round3.Decision, bars []marketdata.Bar) {
 	byTime := map[time.Time]marketdata.Bar{}
-	for _, b := range days[date].Bars {
+	for _, b := range bars {
 		byTime[b.Start.UTC()] = b
 	}
 	entry, entryOK := byTime[decision.EntryAt.UTC()]
@@ -148,7 +153,7 @@ func Diagnose(ctx context.Context, d marketdata.Dataset, date string, previous [
 	if !entryOK || !exitOK || len(entry.Issues) > 0 || len(exit.Issues) > 0 {
 		r.Status = "unevaluable"
 		r.Reasons = append(r.Reasons, "entry_or_time_exit_minute_unavailable")
-		return r, nil
+		return
 	}
 	move := exit.Open - entry.Open
 	if decision.Direction == "short" {
@@ -156,5 +161,4 @@ func Diagnose(ctx context.Context, d marketdata.Dataset, date string, previous [
 	}
 	r.Trade = &Trade{Direction: decision.Direction, SignalAt: decision.SignalAt, EntryAt: decision.EntryAt, ExitAt: decision.ExitAt, EntryPrice: entry.Open, ExitPrice: exit.Open, GrossBPS: big.NewRat(move*10000, entry.Open).RatString(), Reason: "fixed_morning_time_exit", Precision: "minute_open_model_not_actual_fill"}
 	r.Status = "traded"
-	return r, nil
 }
