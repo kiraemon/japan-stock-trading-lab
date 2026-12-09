@@ -126,6 +126,10 @@ func cohortTrade(t *backtest.Trade) *reviewstrategies.Trade {
 }
 
 func runCohort(ctx context.Context, args []string, out io.Writer) error {
+	return runCohortWithSaver(ctx, args, out, save)
+}
+
+func runCohortWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("cohort-check", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "固定日付・銘柄と元CSV/歩み値のmanifest（オフライン専用）")
@@ -205,11 +209,11 @@ func runCohort(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	path, outputRaw, err := save("cohort-review", r)
+	path, outputRaw, err := saveArtifact("cohort-review", r)
 	if err != nil {
 		return err
 	}
-	manifest, err := recordRun("cohort-check", filepath.Base(*input), raw, hash(raw), path, outputRaw, struct {
+	manifest, err := recordRunWithSaver(saveArtifact, "cohort-check", filepath.Base(*input), raw, hash(raw), path, outputRaw, struct {
 		Version  string         `json:"version"`
 		Manifest cohortManifest `json:"manifest"`
 	}{reviewstrategies.Version, m})
