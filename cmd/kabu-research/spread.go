@@ -22,6 +22,10 @@ type spreadManifest struct {
 }
 
 func runSpread(ctx context.Context, args []string, out io.Writer) error {
+	return runSpreadCheck(ctx, args, out, 100000, save)
+}
+
+func runSpreadCheck(ctx context.Context, args []string, out io.Writer, rowLimit int, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("quote-spread-check", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "本番スナップショットのhashと検査時刻を固定したmanifest（オフライン）")
@@ -92,7 +96,7 @@ func runSpread(ctx context.Context, args []string, out io.Writer) error {
 				q = marketdata.Quote{Version: marketdata.QuoteVersion, Symbol: symbol, Environment: "production", Origin: "observed", ReceivedAt: record.Received, SourceSHA256: hash(record.Data)}
 			}
 			rows = append(rows, observespread.Input{Quote: q, SnapshotSHA: f.SHA, RecordIssue: !snapshot.Complete || record.Error != "" || decodeErr != nil || counts[record.Endpoint] != 1})
-			if len(rows) > 100000 {
+			if len(rows) > rowLimit {
 				return errors.New("気配観測の件数上限を超えました")
 			}
 		}
@@ -101,11 +105,11 @@ func runSpread(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	path, body, err := save("quote-spread-observation", report)
+	path, body, err := saveArtifact("quote-spread-observation", report)
 	if err != nil {
 		return err
 	}
-	record, err := recordRun("quote-spread-check", filepath.Base(*input), raw, hash(raw), path, body, m)
+	record, err := recordRunWithSaver(saveArtifact, "quote-spread-check", filepath.Base(*input), raw, hash(raw), path, body, m)
 	if err != nil {
 		return err
 	}

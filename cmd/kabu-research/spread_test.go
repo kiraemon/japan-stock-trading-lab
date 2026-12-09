@@ -213,3 +213,57 @@ func TestSpreadCLIRejectsTamperDuplicateSourcesAndTestArchive(t *testing.T) {
 		})
 	}
 }
+
+func TestSpreadCLIRejectsObservationBeyondLimitBeforePublishing(t *testing.T) {
+	t.Chdir(t.TempDir())
+	m := spreadFixture(t)
+	args := []string{"-input", "manifest.json"}
+	var calls []string
+	saveProbe := func(prefix string, _ any) (string, []byte, error) {
+		calls = append(calls, prefix)
+		return prefix + ".json", []byte("{}"), nil
+	}
+	if err := runSpreadCheck(t.Context(), args, io.Discard, 1, saveProbe); err != nil ||
+		!slices.Equal(calls, []string{"quote-spread-observation", "research-run"}) {
+		t.Fatalf("exactly one observation did not pass a one-row limit: %v, %v", calls, err)
+	}
+	at := marketdata.Clock("2026-10-16", 9, 16)
+	board := map[string]any{"endpoint": "/board/0000@1", "received_at": at, "data": syntheticBoard(at, 100)}
+	raw := writeS01FixtureJSON(t, "snapshot.json", map[string]any{
+		"schema_version": 1, "environment": "production", "complete": true, "records": []any{board, board},
+	})
+	m.Files[0].SHA = hash(raw)
+	writeS01FixtureJSON(t, "manifest.json", m)
+	calls = nil
+	var out bytes.Buffer
+	err := runSpreadCheck(t.Context(), args, &out, 1, saveProbe)
+	if err == nil || !strings.Contains(err.Error(), "気配観測の件数上限") || len(calls) != 0 || out.Len() != 0 {
+		t.Fatalf("observation limit exceeded without stopping: %v, %q, %v", calls, out.String(), err)
+	}
+}
+
+func TestSpreadCLIManifestSaveFailureRetainsReportWithoutCompletion(t *testing.T) {
+	t.Chdir(t.TempDir())
+	m := spreadFixture(t)
+	fault := errors.New("synthetic spread manifest failure")
+	var out bytes.Buffer
+	err := runSpreadCheck(t.Context(), []string{"-input", "manifest.json"}, &out, 100000,
+		func(prefix string, v any) (string, []byte, error) {
+			if prefix == "research-run" {
+				return "", nil, fault
+			}
+			return save(prefix, v)
+		})
+	if !errors.Is(err, fault) || out.Len() != 0 {
+		t.Fatalf("failed manifest was presented as complete: %q, %v", out.String(), err)
+	}
+	var report observespread.Report
+	raw := readPaperProof(t, "quote-spread-observation")
+	if err := json.Unmarshal(raw, &report); err != nil || report.Samples != 1 || len(report.Observations) != 1 ||
+		report.Observations[0].SnapshotSHA != m.Files[0].SHA || report.ExecutionIncluded {
+		t.Fatalf("report lost its identity after manifest failure: %+v, %v", report, err)
+	}
+	if files, err := filepath.Glob(filepath.Join("data", "research", "research-run-*.json")); err != nil || len(files) != 0 {
+		t.Fatalf("failed manifest left a run record: %v, %v", files, err)
+	}
+}
