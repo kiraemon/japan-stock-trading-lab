@@ -73,6 +73,9 @@ type client struct {
 }
 
 func (c *client) metadata(ctx context.Context, path string, q url.Values) ([]byte, error) {
+	if ctx == nil {
+		return nil, errors.New("bulk要求を作成できません")
+	}
 	allowed := false
 	if path == "/v2/bulk/list" && len(q) == 3 {
 		allowed = c.dataset.valid() && q.Get("endpoint") == c.dataset.endpoint() && q.Get("from") == c.month && q.Get("to") == c.month
@@ -99,10 +102,8 @@ func (c *client) metadata(ctx context.Context, path string, q url.Values) ([]byt
 			return nil, errors.New("bulk取得を中断しました")
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.jquants.com"+path+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, errors.New("bulk要求を作成できません")
-	}
+	address := &url.URL{Scheme: "https", Host: "api.jquants.com", Path: path, RawQuery: q.Encode()}
+	req := requestFromValidatedURL(ctx, address)
 	req.Header.Set("x-api-key", c.key)
 	c.last = time.Now()
 	c.report.Requests++
@@ -122,6 +123,14 @@ func (c *client) metadata(ctx context.Context, path string, q url.Values) ([]byt
 		return nil, errors.New("bulkメタデータの読込上限を超えました")
 	}
 	return body, nil
+}
+
+// Both call sites validate the destination before constructing the GET.
+func requestFromValidatedURL(ctx context.Context, address *url.URL) *http.Request {
+	return (&http.Request{
+		Method: http.MethodGet, URL: address, Host: address.Host, Header: make(http.Header),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+	}).WithContext(ctx)
 }
 
 func validKey(key, month string) bool {
@@ -181,10 +190,7 @@ func (c *client) download(ctx context.Context, dir string, file *File) error {
 	// A separate request deliberately carries no API key to object storage.
 	downloadCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(downloadCtx, "GET", u.String(), nil)
-	if err != nil {
-		return errors.New("bulkファイル要求を作成できません")
-	}
+	req := requestFromValidatedURL(downloadCtx, u)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return errors.New("bulkファイル取得に失敗しました（URL非表示）")

@@ -127,3 +127,10 @@ func TestBulkDownloadDoesNotPublishAfterProviderOrLocalStorageFailures(t *testin
 		})
 	}
 }
+
+func TestBulkCaptureRejectsMissingContextBeforeFirstRequest(t *testing.T) {
+	report, err := CaptureDataset(nil, "synthetic-key", "2026-06", t.TempDir(), Minute, true, false)
+	if err == nil || err.Error() != "bulk要求を作成できません" || report.Requests != 0 || report.Complete || len(report.Files) != 0 {
+		t.Fatalf("missing context began a capture: %+v, error=%v", report, err)
+	}
+}

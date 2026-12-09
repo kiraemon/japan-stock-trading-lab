@@ -113,11 +113,12 @@ func (b *bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://api.jquants.com/v2/equities/bars/minute?"+q.Encode(), nil)
-	if err != nil {
-		http.Error(w, "request failed", 502)
-		return
-	}
+	// The accepted query is encoded separately from the fixed destination.
+	address := &url.URL{Scheme: "https", Host: "api.jquants.com", Path: "/v2/equities/bars/minute", RawQuery: q.Encode()}
+	upstream := (&http.Request{
+		Method: http.MethodGet, URL: address, Host: address.Host, Header: make(http.Header),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+	}).WithContext(r.Context())
 	upstream.Header.Set("x-api-key", b.key)
 	b.last = time.Now()
 	b.stats.Requests++
