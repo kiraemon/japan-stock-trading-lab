@@ -29,11 +29,11 @@ type paperRecoveryEvidence struct {
 }
 
 func preparePaperRecoveryFiles(dir, evidenceDir string, checkpoint []byte) error {
-	return preparePaperRecoveryFilesWithPublisher(dir, evidenceDir, checkpoint, publishPaperRecoveryFile)
+	return preparePaperRecoveryFilesWithPublisher(dir, evidenceDir, checkpoint, publishPaperRecoveryFile, filepath.EvalSymlinks)
 }
 
-func preparePaperRecoveryFilesWithPublisher(dir, evidenceDir string, checkpoint []byte, publish func(string, string, []byte) error) error {
-	if !separateRecoveryDirectories(dir, evidenceDir, false) {
+func preparePaperRecoveryFilesWithPublisher(dir, evidenceDir string, checkpoint []byte, publish func(string, string, []byte) error, resolvePath func(string) (string, error)) error {
+	if !separateRecoveryDirectories(dir, evidenceDir, nil) {
 		return errors.New("復旧記録と確定位置は別々のフォルダに保存してください")
 	}
 	if _, err := os.Lstat(evidenceDir); !errors.Is(err, os.ErrNotExist) {
@@ -45,14 +45,11 @@ func preparePaperRecoveryFilesWithPublisher(dir, evidenceDir string, checkpoint 
 	if os.MkdirAll(filepath.Dir(evidenceDir), 0700) != nil || os.Mkdir(evidenceDir, 0700) != nil {
 		return errors.New("新しい確定位置の保存フォルダを作成できません")
 	}
-	if !separateRecoveryDirectories(dir, evidenceDir, true) {
+	if !separateRecoveryDirectories(dir, evidenceDir, resolvePath) {
 		return errors.New("復旧記録と確定位置の保存先が重なっています")
 	}
 	session := paperRecoverySession{Version: paperRecoveryEvidenceVersion, ID: rand.Text(), CheckpointSHA256: hash(checkpoint)}
-	raw, err := json.Marshal(session)
-	if err != nil {
-		return err
-	}
+	raw, _ := json.Marshal(session) // This wire record contains only strings.
 	if err := publish(dir, paperRecoveryCheckpoint, checkpoint); err != nil {
 		return err
 	}
@@ -78,11 +75,11 @@ func readPaperRecoverySession(dir, checkpointSHA string) (string, string, error)
 	return session.ID, hash(raw), nil
 }
 
-func separateRecoveryDirectories(dir, evidenceDir string, resolve bool) bool {
+func separateRecoveryDirectories(dir, evidenceDir string, resolvePath func(string) (string, error)) bool {
 	paths := []string{dir, evidenceDir}
 	for i, path := range paths {
-		if resolve {
-			resolved, err := filepath.EvalSymlinks(path)
+		if resolvePath != nil {
+			resolved, err := resolvePath(path)
 			if err != nil {
 				return false
 			}
@@ -112,7 +109,7 @@ func verifyPaperRecoveryEvidence(dir, evidenceDir string, history *paperRecovery
 	if err != nil || !info.IsDir() {
 		return "evidence_invalid"
 	}
-	if !separateRecoveryDirectories(dir, evidenceDir, true) {
+	if !separateRecoveryDirectories(dir, evidenceDir, filepath.EvalSymlinks) {
 		return "evidence_storage_overlaps_history"
 	}
 	evidence, reason := readPaperRecoveryEvidence(evidenceDir)
@@ -168,12 +165,10 @@ func readPaperRecoveryEvidence(dir string) (paperRecoveryEvidence, string) {
 }
 
 func publishPaperRecoveryEvidence(dir, sessionID string, sequence int, head string) error {
-	raw, err := json.Marshal(paperRecoveryEvidence{
+	// The evidence wire record contains only strings and an integer.
+	raw, _ := json.Marshal(paperRecoveryEvidence{
 		Version: paperRecoveryEvidenceVersion, SessionID: sessionID, Sequence: sequence, HeadSHA256: head,
 	})
-	if err != nil {
-		return err
-	}
 	return publishPaperRecoveryFile(dir, recoveryEvidenceName(sequence), raw)
 }
 

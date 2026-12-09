@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kiraemon/japan-stock-trading-lab/internal/features/papertrade"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ func prepareConfirmedRecovery(t *testing.T) (dir, evidence, request string) {
 
 func TestPaperRecoveryRejectsDuplicateSavedOperationEvenWithLinkedHashes(t *testing.T) {
 	dir, evidence, request := prepareConfirmedRecovery(t)
-	valid, err := loadPaperRecovery(dir)
+	valid, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}

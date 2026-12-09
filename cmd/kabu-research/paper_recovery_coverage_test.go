@@ -95,11 +95,11 @@ func TestPaperRecoveryCompetingClosesKeepOnlyThePublishedOperation(t *testing.T)
 	}
 
 	// Both invocations loaded the same last committed result before publishing.
-	first, err := loadPaperRecovery(dir)
+	first, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := loadPaperRecovery(dir)
+	second, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestPaperRecoveryCompetingClosesKeepOnlyThePublishedOperation(t *testing.T)
 		t.Fatalf("a competing invocation advertised an uncommitted close: %v, %s", err, &staleOutput)
 	}
 
-	recovered, err := loadPaperRecovery(dir)
+	recovered, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestPaperRecoveryRefusesBrokenHistoryBeforePrintingBalance(t *testing.T) {
 			if _, err := recoveryCoverageCLI(t, dir, "prepare"); err != nil {
 				t.Fatal(err)
 			}
-			history, err := loadPaperRecovery(dir)
+			history, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 			if err != nil {
 				t.Fatal(err)
 			}

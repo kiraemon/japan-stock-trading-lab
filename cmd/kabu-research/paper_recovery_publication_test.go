@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"github.com/kiraemon/japan-stock-trading-lab/internal/features/papertrade"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ func TestPaperRecoveryFailedHeadPublicationKeepsReceiptAndStopsRetry(t *testing.
 	if _, err := recoveryCoverageCLI(t, dir, "-evidence-dir", evidence, "prepare"); err != nil {
 		t.Fatal(err)
 	}
-	history, err := loadPaperRecovery(dir)
+	history, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}

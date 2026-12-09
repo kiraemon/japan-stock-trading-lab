@@ -37,6 +37,10 @@ type paperRecoveryHistory struct {
 }
 
 func runPaperRecovery(args []string, out io.Writer) error {
+	return runPaperRecoveryWithFixture(args, out, papertrade.StartRecoveryDemo)
+}
+
+func runPaperRecoveryWithFixture(args []string, out io.Writer, newFixture func() (*papertrade.Simulator, error)) error {
 	fs := flag.NewFlagSet("paper-recovery", flag.ContinueOnError)
 	fs.SetOutput(out)
 	dir := fs.String("dir", "", "合成試験の記録フォルダ")
@@ -64,7 +68,7 @@ func runPaperRecovery(args []string, out io.Writer) error {
 	}
 	switch action {
 	case "prepare":
-		ledger, err := papertrade.StartRecoveryDemo()
+		ledger, err := newFixture()
 		if err != nil {
 			return err
 		}
@@ -77,7 +81,7 @@ func runPaperRecovery(args []string, out io.Writer) error {
 		}
 		return printPaperRecovery(out, action, ledger.Snapshot(), nil, false)
 	case "inspect", "apply":
-		history, err := loadPaperRecovery(*dir)
+		history, err := loadPaperRecovery(*dir, newFixture)
 		if err != nil {
 			return err
 		}
@@ -147,7 +151,7 @@ func applyPaperRecoveryWithPublisher(dir, evidenceDir, requestPath string, histo
 	return nil
 }
 
-func loadPaperRecovery(dir string) (*paperRecoveryHistory, error) {
+func loadPaperRecovery(dir string, newFixture func() (*papertrade.Simulator, error)) (*paperRecoveryHistory, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return nil, errors.New("復旧試験フォルダを確認してください")
@@ -161,7 +165,7 @@ func loadPaperRecovery(dir string) (*paperRecoveryHistory, error) {
 		return nil, err
 	}
 	// Recovery v1 accepts only the stopped synthetic case created by prepare.
-	fixture, err := papertrade.StartRecoveryDemo()
+	fixture, err := newFixture()
 	if err != nil {
 		return nil, err
 	}

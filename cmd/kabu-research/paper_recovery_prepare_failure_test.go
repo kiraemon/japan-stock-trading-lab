@@ -34,7 +34,7 @@ func TestPaperRecoveryPrepareStopsBeforeHeadWhenHistoryPublicationFails(t *testi
 					return fault
 				}
 				return publishPaperRecoveryFile(dest, artifact, raw)
-			})
+			}, filepath.EvalSymlinks)
 			want := []string{paperRecoveryCheckpoint}
 			if name == paperRecoverySessionFile {
 				want = append(want, paperRecoverySessionFile)
@@ -77,7 +77,7 @@ func TestPaperRecoveryOperationDoesNotPublishHeadWhenReceiptNameIsOccupied(t *te
 	if _, err := recoveryCoverageCLI(t, dir, "-evidence-dir", evidence, "prepare"); err != nil {
 		t.Fatal(err)
 	}
-	history, err := loadPaperRecovery(dir)
+	history, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}

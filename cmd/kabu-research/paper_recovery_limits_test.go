@@ -111,7 +111,7 @@ func TestPaperRecoveryKeepsRetriesQueryableAtAttemptCapacity(t *testing.T) {
 	if _, err := recoveryCoverageCLI(t, dir, "prepare"); err != nil {
 		t.Fatal(err)
 	}
-	history, err := loadPaperRecovery(dir)
+	history, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}

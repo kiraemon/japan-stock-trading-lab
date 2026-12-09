@@ -6,10 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/features/papertrade"
-	"github.com/kiraemon/japan-stock-trading-lab/internal/strategy"
 )
 
 func TestPaperRecoveryTempFailureKeepsPriorReceiptAndNoNewLink(t *testing.T) {
@@ -57,14 +55,7 @@ func TestRecoveryReceiptDoesNotEncodeRejectedRequestOrInvalidCheckpoint(t *testi
 
 	// A synthetic stop carrying a UTC offset outside the JSON time format
 	// cannot be checkpointed. The receipt must not carry a digest of empty bytes.
-	s, err = papertrade.New(strategy.Long)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invalid := time.Date(2026, 6, 22, 9, 0, 0, 0, time.FixedZone("fixture", 24*60*60))
-	if out := s.Apply(papertrade.Event{ID: "stop", Kind: "stop", At: invalid}); !out.Accepted {
-		t.Fatalf("synthetic checkpoint fixture was not recorded: %+v", out)
-	}
+	s = recoveryLedgerWithUnencodableClock(t)
 	got, raw, err = recoveryReceipt(s, "synthetic-head", papertrade.RecoveryRequest{
 		ID: "check", Kind: "repeat_fill", FillEventID: "missing",
 	})
