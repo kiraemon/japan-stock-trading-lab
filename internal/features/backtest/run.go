@@ -71,6 +71,10 @@ func RunVariant(ctx context.Context, input marketdata.Dataset, direction r001.Di
 
 // priceOnly is private to Diagnose. Normal Run never accepts a quality override.
 func run(ctx context.Context, input marketdata.Dataset, direction r001.Direction, variant r001.Variant, priceOnly map[string][]string) (Report, error) {
+	return runWithScanner(ctx, input, direction, variant, priceOnly, r001.NewScanner)
+}
+
+func runWithScanner(ctx context.Context, input marketdata.Dataset, direction r001.Direction, variant r001.Variant, priceOnly map[string][]string, scan func(string, r001.Direction, r001.Variant) (*r001.Scanner, error)) (Report, error) {
 	r := Report{Version: 1, Rule: r001.VersionFor(direction, variant), Model: ModelVersion, Direction: direction, Variant: variant, Symbol: input.Symbol, PriceScale: marketdata.PriceScale, SourceSHA256: input.Source.SHA256, Scope: "price_pattern_only", Days: []Result{}}
 	if input.Origin == "synthetic" {
 		r.Scope = "synthetic_logic_test"
@@ -114,7 +118,10 @@ func run(ctx context.Context, input marketdata.Dataset, direction r001.Direction
 		}
 		result.Baseline, result.BaselineReason = baseline(bars, day.Date, direction)
 		start := marketdata.Clock(day.Date, 9, 0)
-		scanner, _ := r001.NewScanner(day.Date, direction, variant)
+		scanner, err := scan(day.Date, direction, variant)
+		if err != nil {
+			return r, err
+		}
 		result.Status = "no_signal"
 		for minute := 0; minute < 90; minute++ {
 			if ctx.Err() != nil {
@@ -183,13 +190,10 @@ func execute(bars map[time.Time]marketdata.Bar, entryAt time.Time, boundary int6
 		return nil, "entry:" + reason
 	}
 	deadline := entryAt.Add(r001.MaximumHold)
-	for at := entryAt; !at.After(deadline); at = at.Add(time.Minute) {
+	for at := entryAt; at.Before(deadline); at = at.Add(time.Minute) {
 		b, reason := usable(bars, at)
 		if reason != "" {
 			return nil, "exit:" + reason
-		}
-		if at.Equal(deadline) {
-			return trade(entryAt, entryAt, at, entry.Open, b.Open, "maximum_hold", d), ""
 		}
 		if r001.Reversed(d, b.Close, boundary) {
 			next := at.Add(time.Minute)
@@ -203,7 +207,11 @@ func execute(bars map[time.Time]marketdata.Bar, entryAt time.Time, boundary int6
 			return trade(entryAt, entryAt, next, entry.Open, exit.Open, "range_reversal", d), ""
 		}
 	}
-	return nil, "exit_unavailable"
+	exit, reason := usable(bars, deadline)
+	if reason != "" {
+		return nil, "exit:" + reason
+	}
+	return trade(entryAt, entryAt, deadline, entry.Open, exit.Open, "maximum_hold", d), ""
 }
 func baseline(bars map[time.Time]marketdata.Bar, day string, d r001.Direction) (*Trade, string) {
 	entryAt, exitAt := marketdata.Clock(day, 9, 30), marketdata.Clock(day, 9, 50)
