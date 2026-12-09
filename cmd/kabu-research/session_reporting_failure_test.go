@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,4 +121,57 @@ func savedSessionProof(t *testing.T) (input, report []byte) {
 		t.Fatal("saved input and report hashes do not match the run record")
 	}
 	return input, report
+}
+
+func TestSessionDemoStopsAtFailedReportOrRunRecord(t *testing.T) {
+	stages := []string{"synthetic-session-events", "session-simulation", "research-run"}
+	for _, failed := range []int{1, 2} {
+		t.Run(stages[failed], func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			inputs, err := sessionFixtures(r001.Long, r001.A)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fault := errors.New("synthetic session publication failure")
+			var calls []string
+			var out bytes.Buffer
+			err = runSessionDemoWithSaver(t.Context(), &out, r001.Long, r001.A, inputs[:1],
+				func(prefix string, artifact any) (string, []byte, error) {
+					calls = append(calls, prefix)
+					if prefix == stages[failed] {
+						return "", nil, fault
+					}
+					return save(prefix, artifact)
+				})
+			if !errors.Is(err, fault) || out.Len() != 0 || !slices.Equal(calls, stages[:failed+1]) {
+				t.Fatalf("failed stage was reported as published: calls %v, output %q, error %v", calls, out.String(), err)
+			}
+			for i, prefix := range stages {
+				files, err := filepath.Glob(filepath.Join("data", "research", prefix+"-*.json"))
+				if err != nil || i < failed && len(files) != 1 || i >= failed && len(files) != 0 {
+					t.Fatalf("wrong saved evidence for %s: %v, %v", prefix, files, err)
+				}
+				if i >= failed {
+					continue
+				}
+				raw, err := os.ReadFile(files[0])
+				if err != nil || !json.Valid(raw) {
+					t.Fatalf("earlier evidence for %s is unreadable: %v", prefix, err)
+				}
+				if prefix == "session-simulation" {
+					var report struct {
+						LiveSubmissionCapability bool `json:"live_submission_capability"`
+						Cases                    []struct {
+							Name   string `json:"name"`
+							Passed bool   `json:"passed"`
+						} `json:"cases"`
+					}
+					if err := json.Unmarshal(raw, &report); err != nil || report.LiveSubmissionCapability ||
+						len(report.Cases) != 1 || report.Cases[0].Name != inputs[0].Name || !report.Cases[0].Passed {
+						t.Fatalf("stored simulation differs from completed synthetic case: %+v, %v", report, err)
+					}
+				}
+			}
+		})
+	}
 }

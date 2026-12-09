@@ -153,6 +153,10 @@ func sessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, v
 }
 
 func runSessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, inputs []sessionCaseInput) error {
+	return runSessionDemoWithSaver(ctx, out, direction, variant, inputs, save)
+}
+
+func runSessionDemoWithSaver(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, inputs []sessionCaseInput, saveArtifact researchSaveFunc) error {
 	type result struct {
 		Name     string                      `json:"name"`
 		Passed   bool                        `json:"passed"`
@@ -191,11 +195,11 @@ func runSessionDemo(ctx context.Context, out io.Writer, direction r001.Direction
 		report.Cases = append(report.Cases, c)
 		passed = passed && c.Passed
 	}
-	inputPath, inputRaw, err := save("synthetic-session-events", inputs)
+	inputPath, inputRaw, err := saveArtifact("synthetic-session-events", inputs)
 	if err != nil {
 		return err
 	}
-	path, raw, err := save("session-simulation", report)
+	path, raw, err := saveArtifact("session-simulation", report)
 	if err != nil {
 		return err
 	}
@@ -207,7 +211,7 @@ func runSessionDemo(ctx context.Context, out io.Writer, direction r001.Direction
 		CloseLagSeconds, ArrivalDeadlineSeconds, QuoteMaxAgeSeconds int64
 		MaximumHoldSeconds                                          int64
 	}{Session: papertrade.SessionVersion, Gate: streamsignals.Version, Execution: papertrade.QuoteExecutionVersion, Rule: r001.VersionFor(direction, variant), Direction: direction, Variant: variant, Quantity: papertrade.SyntheticEntryQuantity, TTLSeconds: papertrade.SyntheticEntryTTLSeconds, CloseLagSeconds: int64(streamsignals.SyntheticCloseLag.Seconds()), ArrivalDeadlineSeconds: int64(streamsignals.SyntheticArrivalDeadline.Seconds()), QuoteMaxAgeSeconds: int64(papertrade.SyntheticQuoteMaxAge.Seconds()), MaximumHoldSeconds: int64(r001.MaximumHold.Seconds())}
-	manifest, err := recordRun("session-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "session-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
 	if err != nil {
 		return err
 	}
