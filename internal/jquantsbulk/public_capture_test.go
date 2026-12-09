@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -16,18 +17,26 @@ func TestCaptureDatasetAndCalendarUseOnlyRequestedMetadata(t *testing.T) {
 		dataset               Dataset
 		calendar              bool
 		path, query, response string
+		redirect              bool
 	}{
 		{"daily list", Daily, false, "/v2/bulk/list", "endpoint=%2Fequities%2Fbars%2Fdaily&from=2026-06&to=2026-06",
-			`{"data":[{"Key":"equities/bars/daily/historical/2026/daily_202606.csv.gz","Size":3,"LastModified":"2026-07-01T00:00:00Z"}]}`},
-		{"calendar", Minute, true, "/v2/markets/calendar", "from=2026-06-01&to=2026-06-30", `{"data":[]}`},
-		{"invalid calendar JSON", Minute, true, "/v2/markets/calendar", "from=2026-06-01&to=2026-06-30", `{"data":`},
+			`{"data":[{"Key":"equities/bars/daily/historical/2026/daily_202606.csv.gz","Size":3,"LastModified":"2026-07-01T00:00:00Z"}]}`, false},
+		{"calendar", Minute, true, "/v2/markets/calendar", "from=2026-06-01&to=2026-06-30", `{"data":[]}`, false},
+		{"invalid calendar JSON", Minute, true, "/v2/markets/calendar", "from=2026-06-01&to=2026-06-30", `{"data":`, false},
+		{"redirect refused", Minute, true, "/v2/markets/calendar", "from=2026-06-01&to=2026-06-30", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var received atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received.Add(1)
 				if r.Method != http.MethodGet || r.URL.Path != tc.path || r.URL.RawQuery != tc.query ||
 					r.Host != "api.jquants.com" || r.Header.Get("x-api-key") != "synthetic-key" {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if tc.redirect {
+					http.Redirect(w, r, "/unexpected-redirect", http.StatusTemporaryRedirect)
 					return
 				}
 				_, _ = fmt.Fprint(w, tc.response)
@@ -46,6 +55,13 @@ func TestCaptureDatasetAndCalendarUseOnlyRequestedMetadata(t *testing.T) {
 			t.Cleanup(func() { http.DefaultTransport = original })
 
 			report, err := CaptureDataset(t.Context(), "synthetic-key", month, t.TempDir(), tc.dataset, !tc.calendar, tc.calendar)
+			if tc.redirect {
+				if err == nil || report.Complete || report.Requests != 1 || received.Load() != 1 ||
+					report.LastStatus != http.StatusBadGateway || report.Calendar != nil || len(report.Files) != 0 {
+					t.Fatalf("redirect advanced capture: %+v, received=%d, error=%v", report, received.Load(), err)
+				}
+				return
+			}
 			if tc.name == "invalid calendar JSON" {
 				if err == nil || report.Complete || report.Calendar != nil || report.Requests != 1 {
 					t.Fatalf("invalid calendar was published: %+v, %v", report, err)
