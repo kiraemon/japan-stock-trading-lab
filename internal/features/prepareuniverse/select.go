@@ -83,11 +83,9 @@ func Select(ctx context.Context, daily []marketdata.DailyBar, listings []Listing
 			if len(d.Turnover) == 0 || len(d.Turnover) > 256 || !exactPattern.MatchString(d.Turnover) {
 				return r, errors.New("日足の売買代金を確認してください")
 			}
-			var ok bool
-			amount, ok = new(big.Rat).SetString(d.Turnover)
-			if !ok || amount.Sign() <= 0 {
-				return r, errors.New("日足の売買代金を確認してください")
-			}
+			// exactPattern admits a positive integer or a fraction with
+			// positive decimal numerator and denominator.
+			amount, _ = new(big.Rat).SetString(d.Turnover)
 		} else if d.Turnover != "" {
 			return r, errors.New("無約定の日足に売買代金が指定されています")
 		}

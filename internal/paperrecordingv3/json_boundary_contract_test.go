@@ -10,6 +10,9 @@ import (
 func TestRecordDecoderSeparatesInvalidJSONFromUnexpectedFields(t *testing.T) {
 	for _, tc := range []struct{ name, raw, code string }{
 		{"empty input", "", "invalid_json"},
+		{"unmatched object closer", "}", "invalid_json"},
+		{"unmatched array closer", "]", "invalid_json"},
+		{"trailing closer", `{"Session":"fixture"}}`, "invalid_json"},
 		{"mismatched object delimiter", `{"Session":"fixture"]`, "invalid_json"},
 		{"mismatched array delimiter", `{"Session":["fixture"}`, "invalid_json"},
 		{"case-insensitive duplicate", `{"Session":"fixture","session":"other"}`, "invalid_json"},

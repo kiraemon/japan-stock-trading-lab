@@ -15,6 +15,8 @@ func TestSelectCausalDenominatorTiesAndInputOrder(t *testing.T) {
 	for i := 1; i <= 30; i++ {
 		input = append(input, Opening{Symbol: fmt.Sprintf("%04d@1", i), LiquidityRank: i, Available: true, RVOL: "2"})
 	}
+	// Let lexicographical symbol order disagree with the liquidity tie break.
+	input[2].Symbol, input[3].Symbol = input[3].Symbol, input[2].Symbol
 	input[0].Available = false
 	input[0].RVOL = ""
 	input[1].RVOL = "1/2"

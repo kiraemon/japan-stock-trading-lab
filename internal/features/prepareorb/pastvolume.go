@@ -176,10 +176,9 @@ func CheckWithPriorZeroVolume(ctx context.Context, d marketdata.Dataset, date st
 			r.MissingPrevious = append(r.MissingPrevious, o.Date)
 			continue
 		}
-		v, ok := new(big.Int).SetString(*o.Volume, 10)
-		if !ok || v.Sign() < 0 {
-			return r, errors.New("過去出来高の非負整数を確認してください")
-		}
+		// The opening check formats a sum of validated nonnegative bar
+		// volumes. The evidence branch above can also supply the exact zero.
+		v, _ := new(big.Int).SetString(*o.Volume, 10)
 		available++
 		sum.Add(sum, v)
 	}

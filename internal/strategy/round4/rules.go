@@ -74,10 +74,8 @@ func Select(ctx context.Context, openings []Opening) ([]Pick, error) {
 		if c := ratios[i].Cmp(ratios[j]); c != 0 {
 			return c > 0
 		}
-		if openings[i].LiquidityRank != openings[j].LiquidityRank {
-			return openings[i].LiquidityRank < openings[j].LiquidityRank
-		}
-		return openings[i].Symbol < openings[j].Symbol
+		// The opening inventory already enforces distinct liquidity ranks.
+		return openings[i].LiquidityRank < openings[j].LiquidityRank
 	})
 	for rank, i := range eligible {
 		result[i].RVOLRank = rank + 1

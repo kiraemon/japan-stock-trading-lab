@@ -3,6 +3,7 @@ package prepareorb
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -238,5 +239,23 @@ func TestPastZeroVolumeRejectsWrongSourceDuplicateDailyAndCancellation(t *testin
 	}
 	if _, err := CheckWithPriorZeroVolume(ctx, d, date, refs, e); err == nil {
 		t.Fatal("cancel ignored in calculation")
+	}
+}
+
+func TestPriorZeroVolumeKeepsLargeKnownOpeningsExact(t *testing.T) {
+	d, date, previous, daily := pastVolumeFixture()
+	each := int64(math.MaxInt64)
+	for i := range d.Days[1].Bars {
+		d.Days[1].Bars[i].Volume = &each
+	}
+	evidence, err := BuildPriorZeroVolumeEvidence(t.Context(), d, daily[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := CheckWithPriorZeroVolume(t.Context(), d, date, previous, evidence)
+	if err != nil || !report.CalculationAvailable || report.RelativeVolume == nil ||
+		*report.RelativeVolume != "280/9223372036854775927" || report.PreviousMean == nil ||
+		*report.PreviousMean != "46116860184273879635/14" || len(report.PriorZeroEvidence) != 1 {
+		t.Fatalf("large known volumes lost precision or prior zero evidence: %+v, err=%v", report, err)
 	}
 }
