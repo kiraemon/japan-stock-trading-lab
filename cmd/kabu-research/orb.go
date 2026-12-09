@@ -89,6 +89,10 @@ func decodeORB(raw []byte) (orbManifest, error) {
 }
 
 func runORB(ctx context.Context, args []string, out io.Writer) error {
+	return runORBWithSaver(ctx, args, out, save)
+}
+
+func runORBWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("orb-input-check", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "評価日・直前14営業日・元CSVを固定したmanifest（オフライン診断専用）")
@@ -197,11 +201,11 @@ func runORB(ctx context.Context, args []string, out io.Writer) error {
 	if ctx.Err() != nil {
 		return errors.New("ORB入力検査を中断しました")
 	}
-	path, outputRaw, err := save("orb-input", r)
+	path, outputRaw, err := saveArtifact("orb-input", r)
 	if err != nil {
 		return err
 	}
-	runPath, err := recordRun("orb-input-check", filepath.Base(*input), raw, hash(raw), path, outputRaw, m)
+	runPath, err := recordRunWithSaver(saveArtifact, "orb-input-check", filepath.Base(*input), raw, hash(raw), path, outputRaw, m)
 	if err != nil {
 		return err
 	}
