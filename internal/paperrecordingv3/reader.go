@@ -58,7 +58,19 @@ func readLine(r *bufio.Reader, max int) ([]byte, error) {
 		return b, e
 	}
 }
+
+type recoveryDirectory interface {
+	ReadDir(int) ([]os.DirEntry, error)
+	Close() error
+}
+
 func Recover(dir string, o RecoverOptions) Recovery {
+	return recoverWithInventory(dir, o, func(path string) (recoveryDirectory, error) {
+		return os.Open(path)
+	})
+}
+
+func recoverWithInventory(dir string, o RecoverOptions, openDirectory func(string) (recoveryDirectory, error)) Recovery {
 	h, c, headerSHA, e := ReadHeader(dir)
 	r := Recovery{Version: Version, Session: h.Session, HeaderSHA: headerSHA, Config: c, Status: "incomplete", LastRecord: headerSHA}
 	reject := func(issue string) Recovery { r.Issue = issue; return r }
@@ -70,7 +82,7 @@ func Recover(dir string, o RecoverOptions) Recovery {
 	}
 	// Fixed-size inventory; do not retain an unbounded directory listing.
 	indices := map[int]bool{}
-	d, e := os.Open(dir)
+	d, e := openDirectory(dir)
 	if e != nil {
 		return reject("directory_unreadable")
 	}
