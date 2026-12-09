@@ -7,13 +7,13 @@ import (
 
 // Advance cancellation at an Err checkpoint while keeping Done and Err tied
 // to a standard context. This avoids timing a cancellation against file I/O.
-type orbCancelAtCheck struct {
+type cancelAtResearchCheck struct {
 	context.Context
 	cancel context.CancelFunc
 	skip   int
 }
 
-func (c *orbCancelAtCheck) Err() error {
+func (c *cancelAtResearchCheck) Err() error {
 	if c.skip == 0 {
 		c.cancel()
 	} else {
@@ -35,7 +35,7 @@ func TestORBDoesNotPublishWhenCanceledAfterSourceAdmission(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			assertORBNoResult(t, &orbCancelAtCheck{Context: ctx, cancel: cancel, skip: skip}, "ORB入力検査を中断")
+			assertORBNoResult(t, &cancelAtResearchCheck{Context: ctx, cancel: cancel, skip: skip}, "ORB入力検査を中断")
 		})
 	}
 }
