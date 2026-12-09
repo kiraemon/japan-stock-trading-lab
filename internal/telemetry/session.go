@@ -66,9 +66,8 @@ func start(parent context.Context, root, environment string, planned int, interv
 		return nil, parent.Err()
 	}
 	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil, errors.New("実行IDを生成できません")
-	}
+	// Go 1.26 rand.Read fills the buffer or terminates the process.
+	rand.Read(id[:])
 	ctx, cancel := context.WithCancel(parent)
 	now := time.Now().UTC()
 	s := &Session{root: root, ctx: ctx, cancel: cancel, done: make(chan struct{}), record: Record{Version: 1, RunID: hex.EncodeToString(id[:]), Environment: environment, State: "active", Phase: "starting", StartedAt: now, UpdatedAt: now, Planned: planned}}
