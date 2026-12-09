@@ -59,15 +59,13 @@ func validateTurnoverContract(d Dataset) error {
 	if extended && (d.Origin != "observed" || d.Environment != "production" || d.Source.Label != "start") {
 		return fail()
 	}
-	previous := ""
-	for _, x := range d.ExcludedRows {
-		if x.Date != "2024-11-01" || x.Date <= previous || x.Rows <= 0 || x.Rows > 20000 || x.Reason != "session_before_supported_20241105" {
-			return fail()
-		}
-		previous = x.Date
-	}
 	if len(d.ExcludedRows) > 1 {
 		return fail()
+	}
+	for _, x := range d.ExcludedRows {
+		if x.Date != "2024-11-01" || x.Rows <= 0 || x.Rows > 20000 || x.Reason != "session_before_supported_20241105" {
+			return fail()
+		}
 	}
 	for _, day := range d.Days {
 		if extended && day.Date < "2024-11-05" {
@@ -77,6 +75,9 @@ func validateTurnoverContract(d Dataset) error {
 			if extended && b.TurnoverJPY == "" || b.TurnoverJPY != "" && (!extended || !ValidTurnover(b.TurnoverJPY, b.Volume, b.Low, b.High)) {
 				return fail()
 			}
+		}
+		if extended && len(day.Events) > 2 {
+			return fail()
 		}
 		seen := map[time.Time]bool{}
 		for _, e := range day.Events {
@@ -89,9 +90,6 @@ func validateTurnoverContract(d Dataset) error {
 			} else if e.TurnoverJPY != "" {
 				return fail()
 			}
-		}
-		if extended && len(day.Events) > 2 {
-			return fail()
 		}
 	}
 	return nil
