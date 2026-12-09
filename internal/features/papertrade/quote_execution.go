@@ -107,13 +107,9 @@ func (e *QuoteExecution) tryFill(orderID string, now time.Time, q marketdata.Quo
 			return block("quote_already_consumed")
 		}
 	}
-	delta := order.Quantity - order.Filled
-	if *side.Quantity < delta {
-		delta = *side.Quantity
-	}
-	if delta <= 0 {
-		return block("no_remaining_quantity")
-	}
+	// A working or partially filled order has remaining quantity. The quote
+	// gate above requires positive size on both sides.
+	delta := min(order.Quantity-order.Filled, *side.Quantity)
 	// Bound arithmetic by using integers wider than the stored price/quantity.
 	numerator := new(big.Int).Mul(big.NewInt(order.AveragePrice), big.NewInt(order.Filled))
 	numerator.Add(numerator, new(big.Int).Mul(big.NewInt(side.Price), big.NewInt(delta)))
@@ -124,9 +120,8 @@ func (e *QuoteExecution) tryFill(orderID string, now time.Time, q marketdata.Quo
 	if buy && r.AverageRounded {
 		average.Add(average, big.NewInt(1))
 	}
-	if !average.IsInt64() {
-		return block("average_price_overflow")
-	}
+	// The result, including directional rounding, is bounded by the earlier
+	// and current prices. Apply and the quote gate bound both by MaxPrice.
 	fill := Event{ID: "quote-fill-" + strconv.Itoa(len(s.Records)+1), At: now, Kind: "fill", OrderID: orderID, CumulativeFilled: order.Filled + delta, AveragePrice: average.Int64()}
 	if outcome := e.ledger.Apply(fill); !outcome.Accepted {
 		return block("ledger_fill_rejected")
