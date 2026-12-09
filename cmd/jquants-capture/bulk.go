@@ -27,7 +27,7 @@ func (s captureServices) runBulk(ctx context.Context, root, month string, datase
 	if err != nil {
 		return errors.New("プロジェクトのパスを確認してください")
 	}
-	release, err := s.acquire()
+	release, err := s.acquire(captureLockName)
 	if err != nil {
 		return errors.New("J-Quants取得が起動中、またはロックを取得できません")
 	}
@@ -62,7 +62,7 @@ func (s captureServices) runBulk(ctx context.Context, root, month string, datase
 	if err != nil {
 		return errors.New("bulk記録を作成できません")
 	}
-	final, err := saveCaptureReport(directory, raw, bulkReportFile)
+	final, err := s.publishReport(directory, raw, bulkReportFile)
 	if err != nil {
 		return err
 	}

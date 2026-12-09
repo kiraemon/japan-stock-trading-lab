@@ -14,11 +14,12 @@ import (
 // The CLI still owns validation, the order of operations, and report publication.
 type captureServices struct {
 	verifyExecutable func(string) (string, error)
-	acquire          func() (release func(), err error)
+	acquire          func(string) (release func(), err error)
 	reserve          func(context.Context, string, time.Duration) (finish func(bool) error, err error)
 	key              func(context.Context, string) (string, error)
 	captureMinute    func(context.Context, string, string, []jquantscli.Job) ([]jquantscli.Result, jquantscli.Stats, error)
 	captureBulk      func(context.Context, string, string, string, jquantsbulk.Dataset, bool, bool) (jquantsbulk.Report, error)
+	publishReport    func(string, []byte, captureReportFile) (string, error)
 }
 
 const captureLockName = "Global\\JapanStockAutotrader.JQuantsCapture.v1"

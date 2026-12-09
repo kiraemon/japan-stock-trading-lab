@@ -32,11 +32,12 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	services := captureServices{
 		verifyExecutable: verifyCaptureExecutable,
-		acquire:          func() (func(), error) { return acquireCaptureLock(captureLockName) },
+		acquire:          acquireCaptureLock,
 		reserve:          reserveCaptureInterval,
 		key:              credentials.JQuants,
 		captureMinute:    jquantscli.Capture,
 		captureBulk:      jquantsbulk.CaptureDataset,
+		publishReport:    saveCaptureReport,
 	}
 	return services.run(ctx, args, out)
 }
@@ -101,7 +102,7 @@ func (s captureServices) run(ctx context.Context, args []string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	release, err := s.acquire()
+	release, err := s.acquire(captureLockName)
 	if err != nil {
 		return errors.New("J-Quantsの取得処理が起動中、または取得ロックを利用できません")
 	}
@@ -141,7 +142,7 @@ func (s captureServices) run(ctx context.Context, args []string, out io.Writer) 
 	if err != nil {
 		return errors.New("取得データをJSONへ保存できません")
 	}
-	final, err := saveCaptureReport(directory, body, minuteReportFile)
+	final, err := s.publishReport(directory, body, minuteReportFile)
 	if err != nil {
 		return err
 	}
@@ -153,6 +154,10 @@ func (s captureServices) run(ctx context.Context, args []string, out io.Writer) 
 }
 
 func verifyCaptureExecutable(root string) (string, error) {
+	return verifyCaptureExecutableDigest(root, jquantscli.EXESHA256)
+}
+
+func verifyCaptureExecutableDigest(root, expected string) (string, error) {
 	executable := filepath.Join(root, ".tools", "jquants", "jquants.exe")
 	raw, err := os.ReadFile(executable)
 	if err != nil {
@@ -160,7 +165,7 @@ func verifyCaptureExecutable(root string) (string, error) {
 	}
 	digest := sha256.Sum256(raw)
 	clear(raw)
-	if hex.EncodeToString(digest[:]) != jquantscli.EXESHA256 {
+	if hex.EncodeToString(digest[:]) != expected {
 		return "", errors.New("公式CLIの固定版ハッシュが一致しません")
 	}
 	return executable, nil

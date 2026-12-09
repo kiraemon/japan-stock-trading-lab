@@ -61,7 +61,10 @@ func fakeCaptureServices(t *testing.T, mode captureTestMode, root, failure strin
 			}
 			return executable, nil
 		},
-		acquire: func() (func(), error) {
+		acquire: func(name string) (func(), error) {
+			if name != captureLockName {
+				t.Fatalf("unexpected capture lock %q", name)
+			}
 			*calls = append(*calls, "lock")
 			if failure == "lock" {
 				return nil, errCaptureFixture
@@ -108,6 +111,7 @@ func fakeCaptureServices(t *testing.T, mode captureTestMode, root, failure strin
 			}
 			return []jquantscli.Result{{Code: "0000", Data: payload}}, jquantscli.Stats{Requests: 2, LastStatus: status, IntervalMS: 1250}, providerErr
 		},
+		publishReport: saveCaptureReport,
 		captureBulk: func(ctx context.Context, token, month, directory string, dataset jquantsbulk.Dataset, list, calendar bool) (jquantsbulk.Report, error) {
 			*calls = append(*calls, "bulk")
 			checkDeadline(ctx)
