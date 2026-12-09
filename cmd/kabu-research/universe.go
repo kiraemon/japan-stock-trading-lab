@@ -154,6 +154,10 @@ func saveUniverseCatalog(value universeDailyCatalog) (string, []byte, error) {
 }
 
 func runUniverse(ctx context.Context, args []string, out io.Writer) error {
+	return runUniverseWithSaver(ctx, args, out, save)
+}
+
+func runUniverseWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("select-universe", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "固定条件・日足/当時の一覧・公式カレンダー取得記録のmanifest（オフライン専用）")
@@ -291,11 +295,11 @@ func runUniverse(ctx context.Context, args []string, out io.Writer) error {
 	}
 	r.DailyCatalog = catalogPath
 	r.DailySHA = hash(rawCatalog)
-	path, body, err := save("universe", r)
+	path, body, err := saveArtifact("universe", r)
 	if err != nil {
 		return err
 	}
-	run, err := recordRun("select-universe", filepath.Base(*input), raw, hash(raw), path, body, m)
+	run, err := recordRunWithSaver(saveArtifact, "select-universe", filepath.Base(*input), raw, hash(raw), path, body, m)
 	if err != nil {
 		return err
 	}

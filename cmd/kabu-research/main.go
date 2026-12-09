@@ -31,6 +31,10 @@ func main() {
 	}
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
+	return runWithSaver(ctx, args, out, save)
+}
+
+func runWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	if ctx.Err() != nil {
 		return errors.New("研究処理を中断しました")
 	}
@@ -178,7 +182,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			path, outputRaw, err := save("bars", dataset)
+			path, outputRaw, err := saveArtifact("bars", dataset)
 			if err != nil {
 				return err
 			}
@@ -186,7 +190,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 				Converter, Symbol, Environment string
 				Source                         marketdata.Source
 			}{dataset.Converter, dataset.Symbol, dataset.Environment, dataset.Source}
-			manifest, err := recordRun(command, filepath.Base(*input), raw, dataset.Source.SHA256, path, outputRaw, settings)
+			manifest, err := recordRunWithSaver(saveArtifact, command, filepath.Base(*input), raw, dataset.Source.SHA256, path, outputRaw, settings)
 			if err != nil {
 				return err
 			}
@@ -207,7 +211,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	if command == "replay" {
-		return replay(ctx, out, *input, raw, dataset, r001.Direction(*direction), r001.Variant(*variant))
+		return replay(ctx, out, *input, raw, dataset, r001.Direction(*direction), r001.Variant(*variant), saveArtifact)
 	}
 	if command == "compare-bars" {
 		if *reference == "" {
@@ -225,12 +229,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		path, reportRaw, err := save("bar-comparison", report)
+		path, reportRaw, err := saveArtifact("bar-comparison", report)
 		if err != nil {
 			return err
 		}
 		settings := struct{ Comparator, ReferenceFile, ReferenceSHA256 string }{comparebars.Version, filepath.Base(*reference), hash(refRaw)}
-		manifest, err := recordRun(command, filepath.Base(*input), raw, dataset.Source.SHA256, path, reportRaw, settings)
+		manifest, err := recordRunWithSaver(saveArtifact, command, filepath.Base(*input), raw, dataset.Source.SHA256, path, reportRaw, settings)
 		if err != nil {
 			return err
 		}
@@ -245,7 +249,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	inputName := filepath.Base(*input)
 	if command == "demo" || (command == "replay" && *input == "") {
 		var saved string
-		if saved, raw, err = save("synthetic-bars", dataset); err != nil {
+		if saved, raw, err = saveArtifact("synthetic-bars", dataset); err != nil {
 			return err
 		}
 		inputName = filepath.Base(saved)
@@ -254,7 +258,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	path, reportRaw, err := save("backtest", report)
+	path, reportRaw, err := saveArtifact("backtest", report)
 	if err != nil {
 		return err
 	}
@@ -264,7 +268,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		Variant     r001.Variant
 		Costs       []int64
 	}{report.Rule, report.Model, report.Direction, report.Variant, []int64{0, 5, 10, 20}}
-	manifestPath, err := recordRun(command, inputName, raw, dataset.Source.SHA256, path, reportRaw, settings)
+	manifestPath, err := recordRunWithSaver(saveArtifact, command, inputName, raw, dataset.Source.SHA256, path, reportRaw, settings)
 	if err != nil {
 		return err
 	}

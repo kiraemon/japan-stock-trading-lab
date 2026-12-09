@@ -24,6 +24,37 @@ func TestResearchCommandsStopAtFailedReportOrRunRecord(t *testing.T) {
 		prefix string
 		setup  func(*testing.T) researchPublicationRun
 	}{
+		{"bars", func(t *testing.T) researchPublicationRun {
+			t.Chdir(t.TempDir())
+			const source = "日付,始値,高値,安値,終値,売買高\n2026/10/14 09:00:00,100,100,100,100,10\n"
+			if err := os.WriteFile("synthetic.csv", []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return researchRun(t, "build-bars", "-format", "csv", "-input", "synthetic.csv", "-symbol", "0000@1",
+				"-csv-label", "start", "-captured-at", "2026-10-14T16:00:00+09:00")
+		}},
+		{"bar-comparison", func(t *testing.T) researchPublicationRun {
+			t.Chdir(t.TempDir())
+			writeS01FixtureJSON(t, "bars.json", backtest.Synthetic(r001.Long))
+			return researchRun(t, "compare-bars", "-input", "bars.json", "-reference", "bars.json")
+		}},
+		{"backtest", func(t *testing.T) researchPublicationRun {
+			t.Chdir(t.TempDir())
+			writeS01FixtureJSON(t, "bars.json", backtest.Synthetic(r001.Long))
+			return researchRun(t, "backtest", "-input", "bars.json")
+		}},
+		{"signal-replay", func(t *testing.T) researchPublicationRun {
+			t.Chdir(t.TempDir())
+			writeS01FixtureJSON(t, "bars.json", backtest.Synthetic(r001.Long))
+			return researchRun(t, "replay", "-input", "bars.json")
+		}},
+		{"universe", func(t *testing.T) researchPublicationRun {
+			t.Chdir(t.TempDir())
+			universeFixture(t)
+			return func(out io.Writer, saveArtifact researchSaveFunc) error {
+				return runUniverseWithSaver(t.Context(), []string{"-input", "inputs/manifest.json"}, out, saveArtifact)
+			}
+		}},
 		{"capital-assessment", func(t *testing.T) researchPublicationRun {
 			t.Chdir(t.TempDir())
 			source, assumptions := capitalFixture(t)
@@ -102,5 +133,28 @@ func TestDirectCapitalAssessmentRejectsInvalidAssumptionsAndCancellation(t *test
 	if err == nil || err.Error() != "資金検査を中断しました" || len(got.Days) != 0 ||
 		got.TradingEligible || got.StrategyAdopted {
 		t.Fatalf("direct caller got a completed assessment after cancellation: %+v, %v", got, err)
+	}
+}
+
+func researchRun(t *testing.T, args ...string) researchPublicationRun {
+	t.Helper()
+	return func(out io.Writer, saveArtifact researchSaveFunc) error {
+		return runWithSaver(t.Context(), args, out, saveArtifact)
+	}
+}
+
+func TestResearchHelpDispatchDoesNotOpenSources(t *testing.T) {
+	for _, command := range []string{"prepare-s01", "prepare-s01-round2", "build-bars"} {
+		t.Run(command, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var out bytes.Buffer
+			err := runWithSaver(t.Context(), []string{command, "-h"}, &out, func(string, any) (string, []byte, error) {
+				t.Fatal("help attempted to publish research results")
+				return "", nil, nil
+			})
+			if err != nil || !strings.Contains(out.String(), "Usage of "+command) || !strings.Contains(out.String(), "-input") {
+				t.Fatalf("unexpected command usage: %q, %v", out.String(), err)
+			}
+		})
 	}
 }
