@@ -322,20 +322,11 @@ func recordRunWithSaver(saveArtifact researchSaveFunc, command, inputName string
 }
 func hash(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
 func readInput(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
-		return nil, errors.New("入力は64MiB以内の通常ファイルを指定してください")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, errors.New("入力ファイルを開けません")
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, (64<<20)+1))
-	if err != nil || len(raw) > 64<<20 {
-		return nil, errors.New("入力ファイルを読み取れません")
-	}
-	return raw, nil
+	return readLocalInput(path, 64<<20, localInputErrors{
+		invalid: "入力は64MiB以内の通常ファイルを指定してください",
+		open:    "入力ファイルを開けません",
+		read:    "入力ファイルを読み取れません",
+	}, openLocalInput)
 }
 
 type researchTempFile interface {

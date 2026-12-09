@@ -250,20 +250,11 @@ func recoveryReceiptName(sequence int) string {
 }
 
 func readPaperRecoveryFile(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > paperRecoveryFileLimit {
-		return nil, errors.New("合成復旧の入力には64KiB以内の通常ファイルを指定してください")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, errors.New("合成復旧の入力を開けません")
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, paperRecoveryFileLimit+1))
-	if err != nil || len(raw) > paperRecoveryFileLimit {
-		return nil, errors.New("合成復旧の入力を読み取れません")
-	}
-	return raw, nil
+	return readLocalInput(path, paperRecoveryFileLimit, localInputErrors{
+		invalid: "合成復旧の入力には64KiB以内の通常ファイルを指定してください",
+		open:    "合成復旧の入力を開けません",
+		read:    "合成復旧の入力を読み取れません",
+	}, openLocalInput)
 }
 
 func decodePaperRecovery(raw []byte, value any) error {
