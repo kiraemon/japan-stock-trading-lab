@@ -30,6 +30,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	return runWithListener(ctx, args, out, net.Listen)
+}
+
+func runWithListener(ctx context.Context, args []string, out io.Writer, listen func(string, string) (net.Listener, error)) error {
 	fs := flag.NewFlagSet("kabu-dashboard", flag.ContinueOnError)
 	fs.SetOutput(out)
 	port := fs.Int("port", 18700, "localhostの表示ポート（1024〜65535）")
@@ -49,18 +53,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if *demo {
 			return dashboard.Demo(environment, now), nil
 		}
-		view, err := dashboard.Read(ctx, *dataRoot, environment, now)
-		if err != nil {
-			return view, err
-		}
-		if view.Files > 0 {
-			quality, err := inspectquality.Inspect(ctx, filepath.Join(*dataRoot, environment), environment)
-			if err != nil {
-				return view, errors.New("品質情報を読み込めません")
-			}
-			view.Quality = dashboard.Quality{Available: true, NeedsReview: quality.NeedsReview, InvalidFiles: quality.InvalidFiles, MissingPrices: quality.MissingPrices, MissingTimes: quality.MissingMarketTimes, APIErrors: quality.APIErrorRecords}
-		}
-		return view, nil
+		return loadSavedDashboard(ctx, *dataRoot, environment, now, inspectquality.Inspect)
 	}
 	address := "127.0.0.1:" + strconv.Itoa(*port)
 	readRuntime := func(environment string) dashboard.Runtime {
@@ -71,7 +64,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		status := telemetry.Observe(*dataRoot, environment, time.Now().UTC())
 		return dashboard.Runtime{State: status.State, Phase: status.Phase, UpdatedAt: status.UpdatedAt, StartedAt: status.StartedAt, Saved: status.Saved, Planned: status.Planned}
 	}
-	listener, err := net.Listen("tcp4", address)
+	listener, err := listen("tcp4", address)
 	if err != nil {
 		return errors.New("表示ポートを開けません。別の-portを指定してください")
 	}
@@ -85,11 +78,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	go func() {
 		select {
 		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if server.Shutdown(shutdown) != nil {
-				_ = server.Close()
-			}
+			shutdownDashboard(server)
 		case <-finished:
 		}
 	}()
@@ -97,4 +86,32 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("画面サーバーを停止しました")
 	}
 	return nil
+}
+
+func loadSavedDashboard(ctx context.Context, root, environment string, now time.Time, inspect func(context.Context, string, string) (inspectquality.Report, error)) (dashboard.View, error) {
+	view, err := dashboard.Read(ctx, root, environment, now)
+	if err != nil {
+		return view, err
+	}
+	if view.Files > 0 {
+		quality, err := inspect(ctx, filepath.Join(root, environment), environment)
+		if err != nil {
+			return view, errors.New("品質情報を読み込めません")
+		}
+		view.Quality = dashboard.Quality{Available: true, NeedsReview: quality.NeedsReview, InvalidFiles: quality.InvalidFiles, MissingPrices: quality.MissingPrices, MissingTimes: quality.MissingMarketTimes, APIErrors: quality.APIErrorRecords}
+	}
+	return view, nil
+}
+
+type dashboardShutdown interface {
+	Shutdown(context.Context) error
+	Close() error
+}
+
+func shutdownDashboard(server dashboardShutdown) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if server.Shutdown(ctx) != nil {
+		_ = server.Close()
+	}
 }
