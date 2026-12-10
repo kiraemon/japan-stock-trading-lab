@@ -39,13 +39,13 @@ go vet ./...
 
 ### Pythonでバックテストを検証する
 
-Python 3.12で確認しています。標準ライブラリだけで、MACDの計算、分足の集約、売買費用や欠損時の扱いを合成テストで検証できます。
+Python 3.12で確認しています。標準ライブラリだけで、MACDの計算や分足の集約、S1の寄付と1分後の執行比較を合成データで検証できます。
 
 ```sh
 python -B -m unittest discover -s research/python -t research/python -v
 ```
 
-入力はテスト内で生成します。GoとPythonはそれぞれ単独で実行できます。
+GoとPythonはそれぞれ単独で実行できます。S1の比較をコマンドから試す手順と入出力は、[S1バックテスト](research/python/s1_backtest)を参照してください。
 
 ## 構成
 
@@ -57,7 +57,8 @@ python -B -m unittest discover -s research/python -t research/python -v
 | [ペーパー取引](internal/features/papertrade) | 新しい気配を使った仮想約定、数量台帳と復元 |
 | [記録と照合](internal/paperrecordingv3) | サイズ上限を持つイベント記録と、検証できた範囲の読み戻し |
 | [起動CLI](cmd) | オフライン研究、読み取り収集、ローカル表示の組み立て |
-| [Pythonの研究コード](research/python/macd_backtest) | 2分足MACD、模擬バックテスト、別実装による計算の照合 |
+| [MACDバックテスト](research/python/macd_backtest) | 2分足MACD、模擬バックテスト、別実装による計算の照合 |
+| [S1バックテスト](research/python/s1_backtest) | 増配・高配当候補の寄付と1分後の執行比較 |
 
 [アーキテクチャ](docs/explanation/architecture.md)と[ドキュメント一覧](docs/README.md)から、設計の解説や起動手順を参照できます。
 

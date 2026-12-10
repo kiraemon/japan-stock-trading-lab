@@ -1,0 +1,8 @@
+[
+  {"session": "2030-01-04", "symbol": "ZZ01", "open": "1000", "close": "1000", "volume": 10000, "factor": "1", "opening_locked": false, "closing_locked": false},
+  {"session": "2030-01-07", "symbol": "ZZ01", "open": "1000", "close": "1010", "volume": 10000, "factor": "1", "opening_locked": false, "closing_locked": false},
+  {"session": "2030-01-08", "symbol": "ZZ01", "open": "1010", "close": "990", "volume": 10000, "factor": "1", "opening_locked": false, "closing_locked": false},
+  {"session": "2030-01-09", "symbol": "ZZ01", "open": "990", "close": "1030", "volume": 10000, "factor": "1", "opening_locked": false, "closing_locked": false},
+  {"session": "2030-01-10", "symbol": "ZZ01", "open": "1030", "close": "1020", "volume": 10000, "factor": "1", "opening_locked": false, "closing_locked": false},
+  {"session": "2030-01-11", "symbol": "ZZ01", "open": "1020", "close": "1060", "volume": 10000, "factor": "1", "opening_locked": false, "closing_locked": false}
+]
