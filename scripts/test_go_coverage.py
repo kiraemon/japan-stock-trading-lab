@@ -1,11 +1,18 @@
 """Check that the two coverage metrics apply the same exclusions."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
+import os
+import sys
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from unittest.mock import patch
+
+import go_coverage
 from go_coverage import ARCHIVED_RESEARCH, ROOT, scoped_branches, statement_coverage, statement_exclusions, verify_paper_demo_record
 
 
@@ -111,3 +118,51 @@ class CoverageScopeTests(unittest.TestCase):
             report.write_bytes(b'{"cases": [1]}\n')
             with self.assertRaisesRegex(RuntimeError, "artifact hashes"):
                 verify_paper_demo_record(directory, revision)
+
+
+class CoverageGateTests(unittest.TestCase):
+    def test_run_exit_status_and_measurement_outputs(self):
+        cases = (
+            ("both thresholds", ["--metric", "all"], (125, 125), (90, 100), 0),
+            ("c0 rounds up", ["--metric", "c0"], (99999, 100000), (90, 100), 1),
+            ("c1 rounds up", ["--metric", "c1"], (125, 125), (89999, 100000), 1),
+            ("diagnostic reporting", ["--metric", "all", "--report-only"], (124, 125), (89, 100), 0),
+            ("required measurement failure", ["--metric", "c0"], (0, 0), (90, 100), 2),
+            ("reported measurement failure", ["--metric", "c0", "--report-only"], (0, 0), (90, 100), 2),
+        )
+        for label, arguments, c0, c1, expected_exit in cases:
+            with self.subTest(label=label), TemporaryDirectory() as temporary:
+                output = Path(temporary) / "github-output"
+                diagnostics = StringIO()
+
+                def statements(*_):
+                    return go_coverage.print_result("c0", "C0 statements", *c0, go_coverage.STATEMENT_FLOOR)
+
+                def branches(*_):
+                    return go_coverage.print_result("c1", "C1 gobco branches", *c1, go_coverage.BRANCH_FLOOR)
+
+                with (
+                    patch.object(sys, "argv", ["go_coverage.py", *arguments]),
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
+                    patch.multiple(
+                        go_coverage,
+                        go_packages=lambda: [],
+                        statement_exclusions=lambda _: set(),
+                        measure_statements=statements,
+                        measure_branches=branches,
+                    ),
+                    redirect_stdout(StringIO()),
+                    redirect_stderr(diagnostics),
+                ):
+                    self.assertEqual(go_coverage.main(), expected_exit)
+
+                if expected_exit == 2:
+                    self.assertIn("Coverage measurement failed", diagnostics.getvalue())
+                    self.assertFalse(output.exists())
+                else:
+                    results = []
+                    if arguments[1] in ("all", "c0"):
+                        results.append(f"c0={c0[0]}/{c0[1]}/100")
+                    if arguments[1] in ("all", "c1"):
+                        results.append(f"c1={c1[0]}/{c1[1]}/90")
+                    self.assertEqual(output.read_text(encoding="utf-8").splitlines(), results)
