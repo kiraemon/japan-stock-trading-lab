@@ -119,3 +119,15 @@ func TestInvalidVolumeQualityAndRetainedHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestOnTimeReceiptDoesNotPermitLateObservation(t *testing.T) {
+	f, d := fixture()
+	b := d.Days[0].Bars[0]
+	deadline := b.Start.Add(time.Minute + streamsignals.SyntheticArrivalDeadline)
+	offer := streamsignals.Observation{ReceivedAt: deadline, Bar: b}
+	got := f.Offer(deadline.Add(time.Nanosecond), offer)
+	state := f.Snapshot()
+	if got.Accepted || got.Reason != "minute_arrival_timeout" || !state.Halted || state.Observed != 0 {
+		t.Fatalf("late observation was allowed based on its receipt alone: %+v, %+v", got, state)
+	}
+}

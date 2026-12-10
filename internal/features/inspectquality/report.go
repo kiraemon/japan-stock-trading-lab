@@ -259,12 +259,21 @@ func Inspect(ctx context.Context, directory, environment string) (Report, error)
 }
 
 func readSnapshot(path string) (snapshotInput, int64, error) {
-	var s snapshotInput
 	f, err := os.Open(path)
 	if err != nil {
-		return s, 0, errors.New("snapshot unreadable")
+		return snapshotInput{}, 0, errors.New("snapshot unreadable")
 	}
 	defer f.Close()
+	return readSnapshotFile(f)
+}
+
+type snapshotFile interface {
+	io.Reader
+	Stat() (os.FileInfo, error)
+}
+
+func readSnapshotFile(f snapshotFile) (snapshotInput, int64, error) {
+	var s snapshotInput
 	const limit = 64 << 20
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
@@ -283,11 +292,24 @@ func readSnapshot(path string) (snapshotInput, int64, error) {
 	return s, int64(len(raw)), nil
 }
 
+type reportTempFile interface {
+	io.Writer
+	Name() string
+	Sync() error
+	Close() error
+}
+
 func Save(directory string, report Report) (string, error) {
+	return saveReport(directory, report, func(dir, pattern string) (reportTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func saveReport(directory string, report Report, createTemp func(string, string) (reportTempFile, error)) (string, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return "", errors.New("品質レポートの保存先を作成できません")
 	}
-	f, err := os.CreateTemp(directory, ".quality-*.tmp")
+	f, err := createTemp(directory, ".quality-*.tmp")
 	if err != nil {
 		return "", errors.New("品質レポートを作成できません")
 	}

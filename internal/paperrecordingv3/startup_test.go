@@ -10,6 +10,22 @@ import (
 func TestStartupNeverClaimsOrOverwritesAnUnusableSession(t *testing.T) {
 	const session, model = "synthetic", "fixture"
 	config := []byte(`{"fixture":true}`)
+	t.Run("invalid metadata stops before disk lookup", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "recording")
+		options := smallOptions()
+		options.Free = func(string) (uint64, error) {
+			t.Fatal("invalid metadata reached the disk check")
+			return 0, nil
+		}
+		writer, err := New(dir, session+"/nested", model, config, options)
+		var failure *Failure
+		if writer != nil || !errors.As(err, &failure) || failure.Code != "header_input" {
+			t.Fatalf("invalid session identifier was admitted: %v", err)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalid metadata left a claim: %v", err)
+		}
+	})
 	t.Run("low disk stops before claim", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "recording")
 		options := smallOptions()
@@ -45,6 +61,7 @@ func TestStartupNeverClaimsOrOverwritesAnUnusableSession(t *testing.T) {
 
 func TestStartupLeavesEmergencyEvidenceWhenWritingControlFilesFails(t *testing.T) {
 	for _, stage := range []struct{ file, mode, code string }{
+		{"emergency-0.json", "open", "io_open"},
 		{"report.reserve", "open", "io_open"},
 		{"report.reserve", "write", "io_write"},
 		{"report.reserve", "sync", "io_sync"},
@@ -80,6 +97,15 @@ func TestStartupLeavesEmergencyEvidenceWhenWritingControlFilesFails(t *testing.T
 				t.Fatalf("startup wrote a segment after a failed control file: %+v", writer.Stats())
 			}
 			emergency, err := ReadEmergency(dir)
+			if stage.file == "emergency-0.json" {
+				if err == nil || emergency.ReportSaved {
+					t.Fatalf("snapshot appeared after the first emergency file failed: %+v, %v", emergency, err)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "report.reserve")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("startup allocated space after emergency evidence failed: %v", err)
+				}
+				return
+			}
 			if err != nil || emergency.Reason != "not_finalized" || emergency.ReportSaved {
 				t.Fatalf("emergency evidence lost: %+v, %v", emergency, err)
 			}

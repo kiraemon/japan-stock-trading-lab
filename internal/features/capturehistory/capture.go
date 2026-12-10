@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/kabu"
@@ -72,6 +71,10 @@ func Capture(ctx context.Context, client Reader, environment kabu.Environment, s
 // capture is also used by the aligned owner. The clock and metadata observer
 // allow timing tests without a second API client or different archive schema.
 func capture(ctx context.Context, client Reader, environment kabu.Environment, symbols []string, directory string, out io.Writer, now func() time.Time, observe func(CaptureTiming) error) error {
+	return captureWithArchiveWriter(ctx, client, environment, symbols, directory, out, now, observe, save)
+}
+
+func captureWithArchiveWriter(ctx context.Context, client Reader, environment kabu.Environment, symbols []string, directory string, out io.Writer, now func() time.Time, observe func(CaptureTiming) error, writeArchive func(string, Archive) (string, error)) error {
 	if (environment != kabu.Test && environment != kabu.Production) || len(symbols) < 1 || len(symbols) > 10 {
 		return errors.New("履歴取得はtest/production、1〜10銘柄で指定してください")
 	}
@@ -106,7 +109,7 @@ func capture(ctx context.Context, client Reader, environment kabu.Environment, s
 		}
 		a.Complete = err == nil
 		a.Analysis = Analyze(a)
-		path, saveErr := save(directory, a)
+		path, saveErr := writeArchive(directory, a)
 		if saveErr != nil {
 			return saveErr
 		}
@@ -234,38 +237,5 @@ func Analyze(a Archive) Analysis {
 }
 
 func save(directory string, a Archive) (string, error) {
-	if os.MkdirAll(directory, 0700) != nil {
-		return "", errors.New("履歴保存先を作成できません")
-	}
-	f, err := os.CreateTemp(directory, ".history-*.tmp")
-	if err != nil {
-		return "", errors.New("履歴ファイルを作成できません")
-	}
-	path := f.Name()
-	defer os.Remove(path)
-	if json.NewEncoder(f).Encode(a) != nil {
-		f.Close()
-		return "", errors.New("履歴JSONを生成できません")
-	}
-	if f.Sync() != nil {
-		f.Close()
-		return "", errors.New("履歴JSONを同期できません")
-	}
-	if f.Close() != nil {
-		return "", errors.New("履歴JSONを閉じられません")
-	}
-	final := filepath.Join(directory, strings.TrimPrefix(strings.TrimSuffix(filepath.Base(path), ".tmp"), ".")+".json")
-	if err := os.Rename(path, final); err != nil {
-		return "", fileFinalizeError("履歴JSONを確定できません", err)
-	}
-	return final, nil
-}
-
-// Retain the numeric cause without exposing a PathError's filenames or body.
-func fileFinalizeError(message string, err error) error {
-	var code syscall.Errno
-	if errors.As(err, &code) {
-		return fmt.Errorf("%s（OSコード=%d）", message, uint64(code))
-	}
-	return errors.New(message)
+	return systemCaptureFiles.publish(directory, a, historyPublication)
 }

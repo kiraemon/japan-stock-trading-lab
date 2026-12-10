@@ -3,10 +3,13 @@ package credentials
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +73,51 @@ func TestPowerShellConfigurationAndDPAPI(t *testing.T) {
 	}
 	if !bytes.Equal(cfg.ProtectedToken, other.ProtectedToken) || other.References["test"] == "" || other.References["production"] == "" {
 		t.Fatal("reuse changed token or lost environment")
+	}
+}
+
+func TestDPAPIRejectsEmptyAndOversizedProtectedBuffers(t *testing.T) {
+	for _, encrypted := range [][]byte{nil, make([]byte, 65537)} {
+		plain, err := unprotect(encrypted)
+		if plain != nil || err == nil || err.Error() != "invalid protected data" {
+			t.Fatalf("invalid protected buffer reached DPAPI: bytes=%d, %v", len(plain), err)
+		}
+	}
+}
+
+func TestWindowsCredentialLookupRejectsInvalidProjectPath(t *testing.T) {
+	value, err := JQuants(t.Context(), "invalid\x00directory")
+	if value != "" || err == nil || !strings.Contains(err.Error(), "パスを解決できません") {
+		t.Fatalf("invalid project path returned a credential or wrong failure: %v", err)
+	}
+}
+
+func TestDPAPIRejectsDecryptedBuffersOutsideTokenBounds(t *testing.T) {
+	for _, tc := range []struct {
+		size int
+		want string
+	}{
+		{0, "invalid decrypted size"},
+		{16385, "decrypted token too large"},
+	} {
+		t.Run(strconv.Itoa(tc.size), func(t *testing.T) {
+			powershell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+			cmd := exec.CommandContext(t.Context(), powershell, "-NoProfile", "-NonInteractive", "-Command",
+				`$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Security; $message = [byte[]]::new([int]$env:JSA_TEST_DPAPI_SIZE); $blob = [Security.Cryptography.ProtectedData]::Protect($message, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser); [Convert]::ToBase64String($blob)`)
+			cmd.Env = append(os.Environ(), "JSA_TEST_DPAPI_SIZE="+strconv.Itoa(tc.size))
+			encoded, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("could not protect synthetic fixture: %v", err)
+			}
+			ciphertext, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(encoded)))
+			if err != nil {
+				t.Fatalf("could not decode synthetic fixture: %v", err)
+			}
+			plain, err := unprotect(ciphertext)
+			defer clear(plain)
+			if plain != nil || err == nil || err.Error() != tc.want {
+				t.Fatalf("out-of-range token was not rejected: bytes=%d, error=%v", len(plain), err)
+			}
+		})
 	}
 }

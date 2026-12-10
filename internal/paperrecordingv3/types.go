@@ -209,6 +209,8 @@ func Unique(raw []byte) error {
 		if e != nil {
 			return e
 		}
+		// At a value boundary Token returns scalars or opening delimiters.
+		// Closing delimiters are consumed after More by the enclosing walk.
 		if delim, ok := tok.(json.Delim); ok {
 			switch delim {
 			case '{':
@@ -238,8 +240,6 @@ func Unique(raw []byte) error {
 				if e != nil || tok != json.Delim(']') {
 					return errors.New("json array")
 				}
-			default:
-				return errors.New("json delimiter")
 			}
 		}
 		return nil

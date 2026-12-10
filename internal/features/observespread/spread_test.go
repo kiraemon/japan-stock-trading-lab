@@ -151,3 +151,23 @@ func TestFixedFreshnessBoundariesAndGrouping(t *testing.T) {
 		t.Fatal("unbound source accepted")
 	}
 }
+
+func TestSimultaneousQuotesSortBySourceAndUseOlderAskTimestamp(t *testing.T) {
+	a, b := fixture(), fixture()
+	a.SnapshotSHA = strings.Repeat("f", 64)
+	b.Quote.SourceSHA256 = strings.Repeat("b", 64)
+	b.SnapshotSHA = strings.Repeat("c", 64)
+	a.Quote.Ask.Time = a.Quote.ReceivedAt.Add(-2 * time.Second)
+	b.Quote.Ask.Time = b.Quote.ReceivedAt.Add(-2*time.Second - time.Nanosecond)
+	inspection := a.Quote.ReceivedAt.Add(time.Second)
+	report, err := Analyze(t.Context(), []Input{b, a}, inspection)
+	if err != nil || report.StructurallyValid != 2 || report.Fresh2 != 1 || len(report.Observations) != 2 {
+		t.Fatalf("older ask did not set quote freshness: %+v, %v", report, err)
+	}
+	first, second := report.Observations[0], report.Observations[1]
+	if first.SourceSHA != a.Quote.SourceSHA256 || first.SnapshotSHA != a.SnapshotSHA || !first.Fresh2 ||
+		second.SourceSHA != b.Quote.SourceSHA256 || second.Fresh2 ||
+		len(second.Issues) != 1 || second.Issues[0] != "older_than_primary_2s_at_receipt" {
+		t.Fatalf("equal receipt times lost source order or exact freshness boundary: %+v", report.Observations)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,6 +86,10 @@ type snapshot struct {
 
 // Read projects only board fields and metadata. It never writes files.
 func Read(ctx context.Context, root, environment string, now time.Time) (View, error) {
+	return readWithFileLimit(ctx, root, environment, now, 10000)
+}
+
+func readWithFileLimit(ctx context.Context, root, environment string, now time.Time, fileLimit int) (View, error) {
 	v := View{Environment: environment, UpdatedAt: now, Quotes: []Quote{}, Recent: []Recent{}}
 	if environment != "production" && environment != "test" {
 		return v, errors.New("invalid environment")
@@ -102,8 +107,8 @@ func Read(ctx context.Context, root, environment string, now time.Time) (View, e
 			paths = append(paths, filepath.Join(root, environment, entry.Name()))
 		}
 	}
-	if len(paths) > 10000 {
-		return v, errors.New("対象ファイルが上限10000件を超えています")
+	if len(paths) > fileLimit {
+		return v, fmt.Errorf("対象ファイルが上限%d件を超えています", fileLimit)
 	}
 	v.Files = len(paths)
 	var runs []snapshot
@@ -133,10 +138,8 @@ func Read(ctx context.Context, root, environment string, now time.Time) (View, e
 		latest := run.Finished
 		v.LatestAt = &latest
 		v.Recent = append(v.Recent, Recent{run.Finished, run.Complete, run.RecordCount})
+		// readOne retains only board records in the chronological projection.
 		for _, record := range run.Records {
-			if !strings.HasPrefix(record.Endpoint, "/board/") {
-				continue
-			}
 			symbol := strings.TrimPrefix(record.Endpoint, "/board/")
 			if !validSymbol(symbol) || record.Received.IsZero() {
 				continue

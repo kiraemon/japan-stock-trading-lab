@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"github.com/kiraemon/japan-stock-trading-lab/internal/features/papertrade"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func TestPaperRecoveryRetryAfterLosingOutputUsesRecordedClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeRecoveryCoverageInput(t, request, []byte(recoveryClose30))
-	before, err := loadPaperRecovery(dir)
+	before, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestPaperRecoveryRetryAfterLosingOutputUsesRecordedClose(t *testing.T) {
 		t.Fatalf("output failure was hidden: %v", err)
 	}
 
-	after, err := loadPaperRecovery(dir)
+	after, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestPaperRecoveryRetryAfterLosingOutputUsesRecordedClose(t *testing.T) {
 		!strings.Contains(out, "open_quantity=0 position_known=true") {
 		t.Fatalf("retry after lost output: %s %v", out, err)
 	}
-	retried, err := loadPaperRecovery(dir)
+	retried, err := loadPaperRecovery(dir, papertrade.StartRecoveryDemo)
 	if err != nil || retried.head != after.head || len(retried.receipts) != 2 {
 		t.Fatalf("retry changed the committed history: %v", err)
 	}

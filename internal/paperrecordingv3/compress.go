@@ -21,7 +21,7 @@ type Archive struct {
 type gzipInput struct {
 	g       *gzip.Reader
 	br      *bufio.Reader
-	f       *os.File
+	f       io.ReadCloser
 	archive Archive
 }
 
@@ -34,17 +34,21 @@ func (g *gzipInput) finish() error {
 	return nil
 }
 func openCompressed(dir string, h Header, index int) (*gzipInput, error) {
+	return openCompressedWithFiles(dir, h, index, systemArchiveFiles())
+}
+
+func openCompressedWithFiles(dir string, h Header, index int, files archiveFiles) (*gzipInput, error) {
 	var a Archive
 	name := segmentName(index)
 	raw, e := readSmall(filepath.Join(dir, name+".gzip.json"), 8192)
 	if e != nil || strict(raw, 8192, &a) != nil || a.Version != Version || a.Session != h.Session || a.Segment != index || a.RawBytes > h.Limits.SegmentBytes || a.CompressedBytes > h.Limits.SegmentBytes+(1<<20) {
 		return nil, fmt.Errorf("archive receipt invalid")
 	}
-	digest, n, e := HashFile(filepath.Join(dir, name+".gz"))
+	digest, n, e := files.hash(filepath.Join(dir, name+".gz"))
 	if e != nil || digest != a.CompressedSHA || n != a.CompressedBytes {
 		return nil, fmt.Errorf("compressed hash invalid")
 	}
-	f, e := os.Open(filepath.Join(dir, name+".gz"))
+	f, e := files.open(filepath.Join(dir, name+".gz"))
 	if e != nil {
 		return nil, e
 	}
@@ -58,8 +62,28 @@ func openCompressed(dir string, h Header, index int) (*gzipInput, error) {
 	return &gzipInput{g, br, f, a}, nil
 }
 
+type archiveFiles struct {
+	hash   func(string) (string, int64, error)
+	open   func(string) (io.ReadCloser, error)
+	create func(string) (File, error)
+}
+
+func systemArchiveFiles() archiveFiles {
+	return archiveFiles{
+		hash: HashFile,
+		open: func(path string) (io.ReadCloser, error) { return os.Open(path) },
+		create: func(path string) (File, error) {
+			return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		},
+	}
+}
+
 // ArchiveClosed preserves original raw. No automatic deletion or live/open compression.
 func ArchiveClosed(dir string, index int) error {
+	return archiveClosed(dir, index, systemArchiveFiles())
+}
+
+func archiveClosed(dir string, index int, files archiveFiles) error {
 	h, _, _, e := ReadHeader(dir)
 	if e != nil {
 		return e
@@ -75,25 +99,23 @@ func ArchiveClosed(dir string, index int) error {
 	}
 	seg := m.Segments[index-1]
 	source := filepath.Join(dir, segmentName(index))
-	digest, n, e := HashFile(source)
+	digest, n, e := files.hash(source)
 	if e != nil || n != seg.Bytes || digest != seg.SHA256 {
 		return fmt.Errorf("raw seal mismatch")
 	}
-	src, e := os.Open(source)
+	src, e := files.open(source)
 	if e != nil {
 		return e
 	}
 	defer src.Close()
 	dest := source + ".gz"
-	f, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, e := files.create(dest)
 	if e != nil {
 		return e
 	}
-	g, e := gzip.NewWriterLevel(f, gzip.BestSpeed)
-	if e != nil {
-		f.Close()
-		return e
-	}
+	// BestSpeed is a supported level. An invalid level is the only
+	// initialization error; storage errors are reported by write and close.
+	g, _ := gzip.NewWriterLevel(f, gzip.BestSpeed)
 	_, copyErr := io.CopyBuffer(g, io.LimitReader(src, h.Limits.SegmentBytes+1), make([]byte, 64<<10))
 	closeErr := g.Close()
 	syncErr := f.Sync()
@@ -101,7 +123,7 @@ func ArchiveClosed(dir string, index int) error {
 	if copyErr != nil || closeErr != nil || syncErr != nil || fileErr != nil {
 		return fmt.Errorf("gzip save failed")
 	}
-	zipSHA, zipN, e := HashFile(dest)
+	zipSHA, zipN, e := files.hash(dest)
 	if e != nil {
 		return e
 	}

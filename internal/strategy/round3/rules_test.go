@@ -3,6 +3,8 @@ package round3
 import (
 	"context"
 	"encoding/json"
+	"math"
+	"math/big"
 	"reflect"
 	"testing"
 	"time"
@@ -139,5 +141,53 @@ func TestGapTwoPercentStrictThresholdAndNextMinuteTiming(t *testing.T) {
 	r, err := GapReversal(context.Background(), current.Date, current, 1000000)
 	if err != nil || r.Decision.Status != "unevaluable" || r.Decision.Reason != "actual_0900_minute_missing" {
 		t.Fatal("late actual opening substituted")
+	}
+}
+
+func TestNoiseChecksHistoricalIdentityAndRejectsVolumeOverflow(t *testing.T) {
+	date, dates, past, current := noiseFixture()
+	if r, err := NoiseArea(t.Context(), date, dates, append(past, past[0]), current, 1010000); err == nil || r.Decision.Status != "unevaluable" {
+		t.Fatalf("duplicate prior date returned %+v, %v", r, err)
+	}
+	date, dates, past, current = noiseFixture()
+	past[0].Bars = append(past[0].Bars, past[0].Bars[0])
+	if r, err := NoiseArea(t.Context(), date, dates, past, current, 1010000); err == nil || r.Decision.Status != "unevaluable" {
+		t.Fatalf("duplicate historical bar returned %+v, %v", r, err)
+	}
+	date, dates, past, current = noiseFixture()
+	shares := int64(math.MaxInt64)
+	current.Bars[0].Volume = &shares
+	current.Bars[0].TurnoverJPY = new(big.Int).Mul(big.NewInt(shares), big.NewInt(100)).String()
+	r, err := NoiseArea(t.Context(), date, dates, past, current, 1010000)
+	if err != nil || r.Decision.Status != "unevaluable" || r.Decision.Reason != "morning_volume_out_of_bounds" || r.VWAP != "" {
+		t.Fatalf("sum exceeding the supported volume returned %+v, %v", r, err)
+	}
+}
+
+func TestGapRequiresOneVerifiedOpeningObservation(t *testing.T) {
+	const date = "2026-06-30"
+	for _, tc := range []struct {
+		name, reason string
+		duplicate    bool
+	}{
+		{"duplicate_opening", "", true},
+		{"bad_day_quality", "unsupported_day_quality_issue", false},
+		{"unconfirmed_opening", "actual_0900_minute_invalid_or_unclosed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := day(date, 103, 100)
+			switch tc.name {
+			case "duplicate_opening":
+				current.Bars = append(current.Bars, current.Bars[0])
+			case "bad_day_quality":
+				current.Issues = []string{"synthetic quality failure"}
+			case "unconfirmed_opening":
+				current.Bars[0].Issues = []string{"unfinished_minute"}
+			}
+			r, err := GapReversal(t.Context(), date, current, 1000000)
+			if (err != nil) != tc.duplicate || r.Decision.Status != "unevaluable" || r.Decision.Reason != tc.reason || r.Gap != "" {
+				t.Fatalf("invalid opening returned %+v, %v", r, err)
+			}
+		})
 	}
 }

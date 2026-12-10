@@ -42,6 +42,10 @@ type DemoReport struct {
 // Demo constructs explicit receiver/clock events; it never treats the source
 // archive's after-close receipt as historical live receipt.
 func Demo(ctx context.Context, fixture marketdata.Dataset, direction r001.Direction, variant r001.Variant) ([]DemoInput, DemoReport, error) {
+	return demoWithFeedFactory(ctx, fixture, direction, variant, New)
+}
+
+func demoWithFeedFactory(ctx context.Context, fixture marketdata.Dataset, direction r001.Direction, variant r001.Variant, newFeed func(Config, string, EntryEvaluator) (*Feed, error)) ([]DemoInput, DemoReport, error) {
 	r := DemoReport{Version: Version, Cases: []DemoCase{}}
 	if fixture.Origin != "synthetic" || fixture.Symbol != "0000@1" || fixture.Environment != "test" || len(fixture.Days) != 1 || len(fixture.Days[0].Bars) != 111 {
 		return nil, r, errors.New("確定足入力の模擬試験には組込の合成足が必要です")
@@ -92,7 +96,7 @@ func Demo(ctx context.Context, fixture marketdata.Dataset, direction r001.Direct
 		if err != nil {
 			return nil, r, err
 		}
-		feed, err := New(input.Config, r001.VersionFor(input.Config.Direction, input.Config.Variant), evaluator)
+		feed, err := newFeed(input.Config, r001.VersionFor(input.Config.Direction, input.Config.Variant), evaluator)
 		if err != nil {
 			return nil, r, err
 		}

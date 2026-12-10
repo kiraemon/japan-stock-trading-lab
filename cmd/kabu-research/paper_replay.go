@@ -12,8 +12,12 @@ import (
 )
 
 func paperReplay(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant) error {
+	return paperReplayWithSaver(ctx, out, direction, variant, save)
+}
+
+func paperReplayWithSaver(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, saveArtifact researchSaveFunc) error {
 	dataset := backtest.Synthetic(direction)
-	inputPath, inputRaw, err := save("synthetic-bars", dataset)
+	inputPath, inputRaw, err := saveArtifact("synthetic-bars", dataset)
 	if err != nil {
 		return err
 	}
@@ -26,7 +30,7 @@ func paperReplay(ctx context.Context, out io.Writer, direction r001.Direction, v
 		}
 		reports = append(reports, r)
 	}
-	path, raw, err := save("paper-replay", reports)
+	path, raw, err := saveArtifact("paper-replay", reports)
 	if err != nil {
 		return err
 	}
@@ -38,7 +42,7 @@ func paperReplay(ctx context.Context, out io.Writer, direction r001.Direction, v
 		SyntheticEntryQuantity, SyntheticPartialQuantity int64
 		SyntheticEntryTTLSeconds                         int
 	}{papertrade.ReplayVersion, direction, variant, models, papertrade.SyntheticEntryQuantity, papertrade.SyntheticPartialQuantity, papertrade.SyntheticEntryTTLSeconds}
-	manifest, err := recordRun("paper-replay", filepath.Base(inputPath), inputRaw, dataset.Source.SHA256, path, raw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "paper-replay", filepath.Base(inputPath), inputRaw, dataset.Source.SHA256, path, raw, settings)
 	if err != nil {
 		return err
 	}

@@ -73,6 +73,9 @@ type client struct {
 }
 
 func (c *client) metadata(ctx context.Context, path string, q url.Values) ([]byte, error) {
+	if ctx == nil {
+		return nil, errors.New("bulk要求を作成できません")
+	}
 	allowed := false
 	if path == "/v2/bulk/list" && len(q) == 3 {
 		allowed = c.dataset.valid() && q.Get("endpoint") == c.dataset.endpoint() && q.Get("from") == c.month && q.Get("to") == c.month
@@ -99,10 +102,8 @@ func (c *client) metadata(ctx context.Context, path string, q url.Values) ([]byt
 			return nil, errors.New("bulk取得を中断しました")
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.jquants.com"+path+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, errors.New("bulk要求を作成できません")
-	}
+	address := &url.URL{Scheme: "https", Host: "api.jquants.com", Path: path, RawQuery: q.Encode()}
+	req := requestFromValidatedURL(ctx, address)
 	req.Header.Set("x-api-key", c.key)
 	c.last = time.Now()
 	c.report.Requests++
@@ -122,6 +123,14 @@ func (c *client) metadata(ctx context.Context, path string, q url.Values) ([]byt
 		return nil, errors.New("bulkメタデータの読込上限を超えました")
 	}
 	return body, nil
+}
+
+// Both call sites validate the destination before constructing the GET.
+func requestFromValidatedURL(ctx context.Context, address *url.URL) *http.Request {
+	return (&http.Request{
+		Method: http.MethodGet, URL: address, Host: address.Host, Header: make(http.Header),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+	}).WithContext(ctx)
 }
 
 func validKey(key, month string) bool {
@@ -181,10 +190,7 @@ func (c *client) download(ctx context.Context, dir string, file *File) error {
 	// A separate request deliberately carries no API key to object storage.
 	downloadCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(downloadCtx, "GET", u.String(), nil)
-	if err != nil {
-		return errors.New("bulkファイル要求を作成できません")
-	}
+	req := requestFromValidatedURL(downloadCtx, u)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return errors.New("bulkファイル取得に失敗しました（URL非表示）")
@@ -193,13 +199,25 @@ func (c *client) download(ctx context.Context, dir string, file *File) error {
 	if resp.StatusCode != 200 || (resp.ContentLength >= 0 && resp.ContentLength != file.Size) {
 		return errors.New("bulkファイルの応答/サイズが一覧と一致しません")
 	}
-	f, err := os.CreateTemp(dir, ".bulk-*.tmp")
+	return saveBulkDownload(dir, file, resp.Body, func(dir, pattern string) (bulkTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+type bulkTempFile interface {
+	io.WriteCloser
+	Name() string
+	Sync() error
+}
+
+func saveBulkDownload(dir string, file *File, body io.Reader, createTemp func(dir, pattern string) (bulkTempFile, error)) error {
+	f, err := createTemp(dir, ".bulk-*.tmp")
 	if err != nil {
 		return errors.New("bulkファイルを保存できません")
 	}
 	defer os.Remove(f.Name())
 	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, file.Size+1))
+	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, file.Size+1))
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if copyErr != nil || syncErr != nil || closeErr != nil || n != file.Size {

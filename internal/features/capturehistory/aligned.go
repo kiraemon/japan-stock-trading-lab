@@ -2,13 +2,9 @@ package capturehistory
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/kabu"
@@ -28,13 +24,17 @@ type Clock interface {
 type WallClock struct{}
 
 func (WallClock) Now() time.Time { return time.Now().UTC() }
-func (WallClock) WaitUntil(ctx context.Context, at time.Time) error {
-	previous := time.Now().UTC()
+func (clock WallClock) WaitUntil(ctx context.Context, at time.Time) error {
+	return waitForWallTime(ctx, at, clock.Now)
+}
+
+func waitForWallTime(ctx context.Context, at time.Time, readClock func() time.Time) error {
+	previous := readClock()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		now := time.Now().UTC()
+		now := readClock()
 		if now.Before(previous) {
 			return errors.New("毎分履歴の待機中に時計逆行を検出しました")
 		}
@@ -277,29 +277,5 @@ func RunAligned(ctx context.Context, reader Reader, options AlignedOptions, out 
 }
 
 func saveAlignedRound(directory string, round AlignedRound) (string, error) {
-	if os.MkdirAll(directory, 0700) != nil {
-		return "", errors.New("毎分履歴の記録先を作成できません")
-	}
-	f, err := os.CreateTemp(directory, ".aligned-*.tmp")
-	if err != nil {
-		return "", errors.New("毎分履歴の記録を作成できません")
-	}
-	temporary := f.Name()
-	defer os.Remove(temporary)
-	if json.NewEncoder(f).Encode(round) != nil {
-		f.Close()
-		return "", errors.New("毎分履歴の記録を生成できません")
-	}
-	if f.Sync() != nil {
-		f.Close()
-		return "", errors.New("毎分履歴の記録を同期できません")
-	}
-	if f.Close() != nil {
-		return "", errors.New("毎分履歴の記録を閉じられません")
-	}
-	path := filepath.Join(directory, strings.TrimPrefix(strings.TrimSuffix(filepath.Base(temporary), ".tmp"), ".")+".json")
-	if err := os.Rename(temporary, path); err != nil {
-		return "", fileFinalizeError("毎分履歴の記録を確定できません", err)
-	}
-	return path, nil
+	return systemCaptureFiles.publish(directory, round, alignedPublication)
 }

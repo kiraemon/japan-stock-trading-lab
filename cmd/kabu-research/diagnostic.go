@@ -20,6 +20,10 @@ type diagnosticOptions struct {
 }
 
 func diagnose(ctx context.Context, out io.Writer, opts diagnosticOptions) error {
+	return diagnoseWithSaver(ctx, out, opts, save)
+}
+
+func diagnoseWithSaver(ctx context.Context, out io.Writer, opts diagnosticOptions, saveArtifact researchSaveFunc) error {
 	if opts.Input == "" || opts.Reference == "" || opts.Symbol == "" || opts.Label != "start" {
 		return errors.New("diagnoseには元CSV input・元歩み値JSON reference・symbol・csv-label startが必要です")
 	}
@@ -47,7 +51,7 @@ func diagnose(ctx context.Context, out io.Writer, opts diagnosticOptions) error 
 	if err != nil {
 		return err
 	}
-	path, outputRaw, err := save("diagnostic", report)
+	path, outputRaw, err := saveArtifact("diagnostic", report)
 	if err != nil {
 		return err
 	}
@@ -58,7 +62,7 @@ func diagnose(ctx context.Context, out io.Writer, opts diagnosticOptions) error 
 		ReferenceFile, ReferenceSHA256                                           string
 		Costs                                                                    []int64
 	}{report.Rule, report.Model, backtest.DiagnosticVersion, buildbars.Version, opts.Symbol, opts.Environment, opts.Label, opts.Captured, opts.Direction, opts.Variant, filepath.Base(opts.Reference), hash(refRaw), []int64{0, 5, 10, 20}}
-	manifest, err := recordRun("diagnose", filepath.Base(opts.Input), raw, csv.Source.SHA256, path, outputRaw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "diagnose", filepath.Base(opts.Input), raw, csv.Source.SHA256, path, outputRaw, settings)
 	if err != nil {
 		return err
 	}

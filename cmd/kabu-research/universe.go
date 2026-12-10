@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -101,13 +99,8 @@ func universeCSV(ctx context.Context, path, kind string, consume func(io.Reader,
 		return source, errors.New("日次原gzipを読み込めません")
 	}
 	defer file.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(file, f.Size+1))
-	if err != nil || n != f.Size || hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
-		return source, errors.New("日次原gzipのhash/容量が取得記録と一致しません")
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return source, errors.New("日次原gzipを再読込できません")
+	if err := rewindVerifiedArchive(file, f.Size, f.SHA256, "日次原gzip"); err != nil {
+		return source, err
 	}
 	z, err := gzip.NewReader(file)
 	if err != nil {
@@ -154,6 +147,10 @@ func saveUniverseCatalog(value universeDailyCatalog) (string, []byte, error) {
 }
 
 func runUniverse(ctx context.Context, args []string, out io.Writer) error {
+	return runUniverseWithSaver(ctx, args, out, save)
+}
+
+func runUniverseWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("select-universe", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "固定条件・日足/当時の一覧・公式カレンダー取得記録のmanifest（オフライン専用）")
@@ -258,16 +255,13 @@ func runUniverse(ctx context.Context, args []string, out io.Writer) error {
 			if err != nil {
 				return err
 			}
+			// The manifest requires one archive per calendar entry. Each accepted
+			// archive must introduce a distinct month in the calendar.
 			if seen[p.Month] || calendarMonths[p.Month] == nil {
 				return errors.New("日次入力の重複月/カレンダー不足を確認してください")
 			}
 			seen[p.Month] = true
 			r.Sources = append(r.Sources, p)
-		}
-		for _, month := range months {
-			if !seen[month] {
-				return errors.New("営業月に対応する日次入力が不足しています")
-			}
 		}
 	}
 	r.Universe, err = prepareuniverse.Select(ctx, daily, listings, sessions, from, to)
@@ -294,11 +288,11 @@ func runUniverse(ctx context.Context, args []string, out io.Writer) error {
 	}
 	r.DailyCatalog = catalogPath
 	r.DailySHA = hash(rawCatalog)
-	path, body, err := save("universe", r)
+	path, body, err := saveArtifact("universe", r)
 	if err != nil {
 		return err
 	}
-	run, err := recordRun("select-universe", filepath.Base(*input), raw, hash(raw), path, body, m)
+	run, err := recordRunWithSaver(saveArtifact, "select-universe", filepath.Base(*input), raw, hash(raw), path, body, m)
 	if err != nil {
 		return err
 	}

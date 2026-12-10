@@ -12,10 +12,10 @@ import (
 	"github.com/kiraemon/japan-stock-trading-lab/internal/strategy/r001"
 )
 
-func replay(ctx context.Context, out io.Writer, input string, raw []byte, dataset marketdata.Dataset, direction r001.Direction, variant r001.Variant) error {
+func replay(ctx context.Context, out io.Writer, input string, raw []byte, dataset marketdata.Dataset, direction r001.Direction, variant r001.Variant, saveArtifact researchSaveFunc) error {
 	name := filepath.Base(input)
 	if input == "" {
-		path, saved, err := save("synthetic-bars", dataset)
+		path, saved, err := saveArtifact("synthetic-bars", dataset)
 		if err != nil {
 			return err
 		}
@@ -26,7 +26,7 @@ func replay(ctx context.Context, out io.Writer, input string, raw []byte, datase
 	if err != nil {
 		return err
 	}
-	path, output, err := save("signal-replay", report)
+	path, output, err := saveArtifact("signal-replay", report)
 	if err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func replay(ctx context.Context, out io.Writer, input string, raw []byte, datase
 		Direction    r001.Direction
 		Variant      r001.Variant
 	}{replaysignals.Version, report.Rule, direction, variant}
-	manifest, err := recordRun("replay", name, raw, dataset.Source.SHA256, path, output, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "replay", name, raw, dataset.Source.SHA256, path, output, settings)
 	if err != nil {
 		return err
 	}

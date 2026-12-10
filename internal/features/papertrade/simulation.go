@@ -87,7 +87,11 @@ func New(direction strategy.Direction) (*Simulator, error) {
 	if !strategy.ValidDirection(direction) {
 		return nil, errors.New("合成台帳の方向を確認してください")
 	}
-	return &Simulator{direction: direction, orders: map[string]Order{}, seen: map[string]seenEvent{}, journal: []Record{}}, nil
+	return newSimulator(direction), nil
+}
+
+func newSimulator(direction strategy.Direction) *Simulator {
+	return &Simulator{direction: direction, orders: map[string]Order{}, seen: map[string]seenEvent{}, journal: []Record{}}
 }
 
 func (s *Simulator) Apply(e Event) Outcome {

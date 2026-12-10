@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,16 @@ GOBCO_VERSION = "1.3.4"
 STATEMENT_FLOOR = 100
 BRANCH_FLOOR = 90
 BRANCH_SUMMARY = re.compile(r"^Branch coverage: (\d+)/(\d+)$", re.MULTILINE)
+
+# These argument-only checks exercise the compiled command's exit status.
+# The failure input always stops during argument parsing, before data or API work.
+CLI_ENTRYPOINTS = {
+    "jquants-capture": ("-coverage-unknown-option", "flag provided but not defined"),
+    "kabu-dashboard": ("-coverage-unknown-option", "起動引数を確認してください"),
+    "kabu-inspect": ("-coverage-unknown-option", "flag provided but not defined"),
+    "kabu-readonly": ("-coverage-unknown-option", "flag provided but not defined"),
+    "kabu-research": ("coverage-unknown-command", "を指定してください"),
+}
 
 # These files only reproduce fixed historical studies with archived inputs.
 # List exact files so new code enters the measurement by default.
@@ -36,8 +47,8 @@ ARCHIVED_RESEARCH = {
 }
 
 
-def run(command, cwd):
-    result = subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace")
+def run(command, cwd, *, env=None):
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, encoding="utf-8", errors="replace")
     if result.returncode:
         raise RuntimeError(f"{' '.join(map(str, command))} failed:\n{result.stdout}{result.stderr}")
     return result.stdout
@@ -96,7 +107,7 @@ def copy_for_gobco(destination, packages):
             shutil.copyfile(source, target)
 
 
-def statement_coverage(profile, excluded):
+def statement_blocks(profile):
     lines = profile.read_text(encoding="utf-8").splitlines()
     if not lines or lines[0] != "mode: atomic":
         raise ValueError("Expected an atomic Go coverage profile.")
@@ -107,8 +118,22 @@ def statement_coverage(profile, excluded):
         prior_weight, hit = blocks.get(span, (weight, False))
         if weight != prior_weight or weight < 0 or count < 0:
             raise ValueError(f"Invalid Go coverage block: {span}")
-        if span.rsplit(":", 1)[0] not in excluded:
-            blocks[span] = weight, hit or count > 0
+        blocks[span] = weight, hit or count > 0
+    return blocks
+
+
+def statement_coverage(profile, excluded, command_profile=None):
+    blocks = statement_blocks(profile)
+    if command_profile is not None:
+        command_blocks = statement_blocks(command_profile)
+        if not any(weight and hit for weight, hit in command_blocks.values()):
+            raise ValueError("Command profile has no executed statements.")
+        for span, (weight, hit) in command_blocks.items():
+            if span not in blocks or blocks[span][0] != weight:
+                raise ValueError(f"Command coverage does not match the Go test profile: {span}")
+            if hit:
+                blocks[span] = weight, True
+    blocks = {span: result for span, result in blocks.items() if span.rsplit(":", 1)[0] not in excluded}
     return sum(weight for weight, hit in blocks.values() if hit), sum(weight for weight, _ in blocks.values())
 
 
@@ -165,11 +190,85 @@ def print_result(metric, label, covered, total, floor):
     return passed
 
 
+def run_covered_command(executable, argument, cwd, env, code, marker):
+    counters = Path(env["GOCOVERDIR"])
+    existing = set(counters.glob("covcounters.*"))
+    try:
+        result = subprocess.run(
+            (executable, argument), cwd=cwd, env=env, input="",
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"{executable.stem} {argument} did not finish the CLI check.") from error
+    output = result.stdout if code == 0 else result.stderr
+    if result.returncode != code or marker not in output:
+        raise RuntimeError(f"{executable.stem} {argument} did not return the expected message and exit code {code}.")
+    if not set(counters.glob("covcounters.*")) - existing:
+        raise RuntimeError(f"No Go coverage counters for {executable.stem} {argument}.")
+
+
+def verify_paper_demo_record(directory, revision):
+    reports = directory / "data" / "research"
+    artifacts = []
+    for prefix in ("synthetic-ledger-events", "paper-simulation", "research-run"):
+        matches = sorted(reports.glob(f"{prefix}-*.json"))
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected one compiled paper-demo {prefix} artifact.")
+        artifacts.append(matches[0])
+    source, report, record = artifacts
+    manifest = json.loads(record.read_text(encoding="utf-8"))
+    expected = {
+        "command": "paper-demo",
+        "code_revision": revision,
+        "input_file": source.name,
+        "input_sha256": sha256(source.read_bytes()).hexdigest(),
+        "report_file": report.name,
+        "report_sha256": sha256(report.read_bytes()).hexdigest(),
+    }
+    if (not isinstance(manifest, dict)
+            or any(manifest.get(key) != value for key, value in expected.items())
+            or manifest.get("working_tree_at_build") not in ("true", "false")):
+        raise RuntimeError("Compiled paper-demo record does not match the build revision and artifact hashes.")
+
+
+def measure_command_entrypoints(work):
+    binaries, counters, command_cwd = (work / part for part in ("commands", "command-counters", "command-working"))
+    for directory in (binaries, counters, command_cwd):
+        directory.mkdir()
+    packages = tuple(f"./cmd/{command}" for command in CLI_ENTRYPOINTS)
+    # Go can discover the enclosing repository when a linked worktree lives
+    # inside another checkout. Bind its Git subprocesses to this checkout.
+    git_dir = run(("git", "rev-parse", "--absolute-git-dir"), ROOT).strip()
+    build_env = {**os.environ, "GIT_DIR": git_dir, "GIT_WORK_TREE": str(ROOT)}
+    run(("go", "build", "-buildvcs=true", "-cover", "-covermode=atomic", "-coverpkg=./...",
+         "-o", f"{binaries}{os.sep}", *packages), ROOT, env=build_env)
+    env = {**os.environ, "GOCOVERDIR": str(counters)}
+    suffix = ".exe" if os.name == "nt" else ""
+    for command, (bad_argument, error_text) in CLI_ENTRYPOINTS.items():
+        executable = binaries / (command + suffix)
+        for argument, code, marker in (("-h", 0, command), (bad_argument, 1, error_text)):
+            run_covered_command(executable, argument, command_cwd, env, code, marker)
+    if any(command_cwd.iterdir()):
+        raise RuntimeError("CLI argument checks unexpectedly wrote files.")
+    paper_cwd = work / "paper-demo-working"
+    paper_cwd.mkdir()
+    run_covered_command(binaries / ("kabu-research" + suffix), "paper-demo", paper_cwd, env, 0, "合成台帳:")
+    verify_paper_demo_record(paper_cwd, run(("git", "rev-parse", "HEAD"), ROOT).strip())
+    profile = work / "command-statements.out"
+    run(("go", "tool", "covdata", "textfmt", f"-i={counters}", f"-o={profile}"), ROOT)
+    return profile
+
+
 def measure_statements(work, excluded):
     profile = work / "statements.out"
     print("Measuring Go statements", flush=True)
     run(("go", "test", "-count=1", "-coverpkg=./...", "-covermode=atomic", f"-coverprofile={profile}", "./..."), ROOT)
-    return print_result("c0", "C0 statements", *statement_coverage(profile, excluded), STATEMENT_FLOOR)
+    count_from_tests, _ = statement_coverage(profile, excluded)
+    command_profile = measure_command_entrypoints(work)
+    covered, total = statement_coverage(profile, excluded, command_profile)
+    print(f"CLI checks: {len(CLI_ENTRYPOINTS)} commands checked for arguments plus synthetic paper-demo, "
+          f"{covered - count_from_tests} additional covered statements", flush=True)
+    return print_result("c0", "C0 statements", covered, total, STATEMENT_FLOOR)
 
 
 def measure_branches(work, jobs, packages):

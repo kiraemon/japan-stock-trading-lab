@@ -74,6 +74,10 @@ type sessionCaseInput struct {
 }
 
 func sessionFixtures(direction r001.Direction, variant r001.Variant) ([]sessionCaseInput, error) {
+	return sessionFixturesWithBoardParser(direction, variant, marketdata.KabuBoardQuote)
+}
+
+func sessionFixturesWithBoardParser(direction r001.Direction, variant r001.Variant, parse func([]byte, string, string, time.Time) (marketdata.Quote, error)) ([]sessionCaseInput, error) {
 	dataset := backtest.Synthetic(direction)
 	day := dataset.Days[0].Date
 	config := papertrade.SessionConfig{Date: day, Symbol: "0000@1", Environment: "test", Origin: "synthetic", Direction: direction, Variant: variant}
@@ -95,7 +99,7 @@ func sessionFixtures(direction r001.Direction, variant r001.Variant) ([]sessionC
 	quote := func(name string, marketAt, now time.Time, quantity int64, expectedReason string) (sessionAction, error) {
 		raw := syntheticBoard(marketAt, quantity)
 		received := marketAt.Add(100 * time.Millisecond)
-		q, err := marketdata.KabuBoardQuote(raw, "0000@1", "test", received)
+		q, err := parse(raw, "0000@1", "test", received)
 		if err != nil {
 			return sessionAction{}, err
 		}
@@ -103,15 +107,28 @@ func sessionFixtures(direction r001.Direction, variant r001.Variant) ([]sessionC
 		filled := expectedReason == ""
 		return sessionAction{Name: name, At: now, Input: papertrade.SessionInput{Kind: "quote", Quote: &q}, RawBoard: raw, ExpectedFill: &filled, ExpectedReason: expectedReason}, nil
 	}
-	partial, err := quote("partial_entry", entry.Add(time.Second), firstFill, 40, "")
-	if err != nil {
-		return nil, err
-	}
-	old, _ := quote("pre_intent_quote", entry.Add(-time.Second), entry.Add(500*time.Millisecond), 100, "quote_not_after_intent")
-	duplicate, _ := quote("duplicate_quote", entry.Add(time.Second), entry.Add(1200*time.Millisecond), 40, "quote_already_consumed")
-	remaining, _ := quote("remaining_entry", entry.Add(2*time.Second), entry.Add(2100*time.Millisecond), 100, "")
 	exitTime := firstFill.Add(r001.MaximumHold)
-	exitQuote, _ := quote("fresh_exit", exitTime.Add(900*time.Millisecond), exitTime.Add(time.Second), 100, "")
+	quotes := make(map[string]sessionAction)
+	for _, spec := range []struct {
+		name           string
+		marketAt, now  time.Time
+		quantity       int64
+		expectedReason string
+	}{
+		{"partial_entry", entry.Add(time.Second), firstFill, 40, ""},
+		{"pre_intent_quote", entry.Add(-time.Second), entry.Add(500 * time.Millisecond), 100, "quote_not_after_intent"},
+		{"duplicate_quote", entry.Add(time.Second), entry.Add(1200 * time.Millisecond), 40, "quote_already_consumed"},
+		{"remaining_entry", entry.Add(2 * time.Second), entry.Add(2100 * time.Millisecond), 100, ""},
+		{"fresh_exit", exitTime.Add(900 * time.Millisecond), exitTime.Add(time.Second), 100, ""},
+		{"observed_quote", entry.Add(2 * time.Second), entry.Add(2100 * time.Millisecond), 100, ""},
+	} {
+		action, err := quote(spec.name, spec.marketAt, spec.now, spec.quantity, spec.expectedReason)
+		if err != nil {
+			return nil, err
+		}
+		quotes[spec.name] = action
+	}
+	partial, exitQuote := quotes["partial_entry"], quotes["fresh_exit"]
 	// Sorting is only fixture construction. Runtime input is processed in arrival
 	// order and an observed clock reversal is never silently repaired.
 	ordered := func(actions []sessionAction) []sessionAction {
@@ -122,13 +139,13 @@ func sessionFixtures(direction r001.Direction, variant r001.Variant) ([]sessionC
 	duplicateMinute := base[15]
 	duplicateMinute.Name, duplicateMinute.At = "duplicate_minute", entry.Add(200*time.Millisecond)
 	duplicateMinute.ExpectedDuplicate = true
-	normal := ordered(append(minutes(false), old, partial, duplicate, remaining, duplicateMinute, sessionAction{Name: "holding_timer", At: exitTime, Input: papertrade.SessionInput{Kind: "tick"}}, exitQuote))
+	normal := ordered(append(minutes(false), quotes["pre_intent_quote"], partial, quotes["duplicate_quote"], quotes["remaining_entry"], duplicateMinute, sessionAction{Name: "holding_timer", At: exitTime, Input: papertrade.SessionInput{Kind: "tick"}}, exitQuote))
 	partialTTL := ordered(append(minutes(false), partial, sessionAction{Name: "holding_timer", At: exitTime, Input: papertrade.SessionInput{Kind: "tick"}}, exitQuote))
 	prefix := ordered(append(append([]sessionAction{}, base[:16]...), partial))
 	withTerminal := func(action sessionAction) []sessionAction {
 		return append(append([]sessionAction{}, prefix...), action)
 	}
-	observed, _ := quote("observed_quote", entry.Add(2*time.Second), entry.Add(2100*time.Millisecond), 100, "")
+	observed := quotes["observed_quote"]
 	observed.Input.Quote.Origin, observed.ExpectedFill = "observed", nil
 	filtered := config
 	filtered.Variant = r001.B
@@ -145,10 +162,22 @@ func sessionFixtures(direction r001.Direction, variant r001.Variant) ([]sessionC
 }
 
 func sessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant) error {
-	inputs, err := sessionFixtures(direction, variant)
+	return sessionDemoWithFixtures(ctx, out, direction, variant, sessionFixtures)
+}
+
+func sessionDemoWithFixtures(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, fixtures func(r001.Direction, r001.Variant) ([]sessionCaseInput, error)) error {
+	inputs, err := fixtures(direction, variant)
 	if err != nil {
 		return err
 	}
+	return runSessionDemo(ctx, out, direction, variant, inputs)
+}
+
+func runSessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, inputs []sessionCaseInput) error {
+	return runSessionDemoWithSaver(ctx, out, direction, variant, inputs, save)
+}
+
+func runSessionDemoWithSaver(ctx context.Context, out io.Writer, direction r001.Direction, variant r001.Variant, inputs []sessionCaseInput, saveArtifact researchSaveFunc) error {
 	type result struct {
 		Name     string                      `json:"name"`
 		Passed   bool                        `json:"passed"`
@@ -187,11 +216,11 @@ func sessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, v
 		report.Cases = append(report.Cases, c)
 		passed = passed && c.Passed
 	}
-	inputPath, inputRaw, err := save("synthetic-session-events", inputs)
+	inputPath, inputRaw, err := saveArtifact("synthetic-session-events", inputs)
 	if err != nil {
 		return err
 	}
-	path, raw, err := save("session-simulation", report)
+	path, raw, err := saveArtifact("session-simulation", report)
 	if err != nil {
 		return err
 	}
@@ -203,7 +232,7 @@ func sessionDemo(ctx context.Context, out io.Writer, direction r001.Direction, v
 		CloseLagSeconds, ArrivalDeadlineSeconds, QuoteMaxAgeSeconds int64
 		MaximumHoldSeconds                                          int64
 	}{Session: papertrade.SessionVersion, Gate: streamsignals.Version, Execution: papertrade.QuoteExecutionVersion, Rule: r001.VersionFor(direction, variant), Direction: direction, Variant: variant, Quantity: papertrade.SyntheticEntryQuantity, TTLSeconds: papertrade.SyntheticEntryTTLSeconds, CloseLagSeconds: int64(streamsignals.SyntheticCloseLag.Seconds()), ArrivalDeadlineSeconds: int64(streamsignals.SyntheticArrivalDeadline.Seconds()), QuoteMaxAgeSeconds: int64(papertrade.SyntheticQuoteMaxAge.Seconds()), MaximumHoldSeconds: int64(r001.MaximumHold.Seconds())}
-	manifest, err := recordRun("session-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "session-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
 	if err != nil {
 		return err
 	}

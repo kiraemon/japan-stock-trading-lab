@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -70,13 +71,26 @@ func Collect(ctx context.Context, client Reader, environment kabu.Environment, s
 	return run, nil
 }
 
+type snapshotFile interface {
+	io.Writer
+	Name() string
+	Sync() error
+	Close() error
+}
+
 // Save writes a new file without overwriting an earlier run. The file is closed
 // and synced before being published under its final .json name.
 func Save(directory string, run Snapshot) (string, error) {
+	return saveWithTempFile(directory, run, func(directory, pattern string) (snapshotFile, error) {
+		return os.CreateTemp(directory, pattern)
+	})
+}
+
+func saveWithTempFile(directory string, run Snapshot, createTemp func(string, string) (snapshotFile, error)) (string, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return "", errors.New("保存ディレクトリーを作成できません")
 	}
-	f, err := os.CreateTemp(directory, ".snapshot-*.tmp")
+	f, err := createTemp(directory, ".snapshot-*.tmp")
 	if err != nil {
 		return "", errors.New("保存ファイルを作成できません")
 	}

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,92 @@ import (
 	"github.com/kiraemon/japan-stock-trading-lab/internal/marketdata"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/strategy/r001"
 )
+
+func TestHistoryFeedFailsBeforePublishingAnIncompleteAudit(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"canceled", "履歴分足検査を中断"},
+		{"missing reference", "通常ファイル"},
+		{"incomplete reference", "完了した履歴アーカイブ"},
+		{"invalid symbol", "日付・銘柄・環境"},
+		{"blocked save", "研究保存先"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			at := marketdata.Clock("2026-10-16", 9, 1).Add(streambars.CloseLag)
+			input := historyFeedFixture(t, "first.json", at)
+			reference := historyFeedFixture(t, "second.json", at.Add(time.Minute))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			refPath, symbol := "second.json", "7203@1"
+			switch tc.name {
+			case "canceled":
+				cancel()
+			case "missing reference":
+				refPath = "missing.json"
+			case "incomplete reference":
+				reference = []byte(`{"schema_version":1,"complete":false}`)
+				if err := os.WriteFile(refPath, reference, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "invalid symbol":
+				symbol = "invalid"
+			case "blocked save":
+				if err := os.WriteFile("data", []byte("preserved"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			err := historyFeedCheck(ctx, &out, "first.json", refPath, symbol, "production")
+			if err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
+				t.Fatalf("failed audit produced a result: %q, %v", out.String(), err)
+			}
+			if _, err := os.Stat(filepath.Join("data", "research")); err == nil {
+				t.Fatal("failed audit created a research directory")
+			}
+			if got, err := os.ReadFile("first.json"); err != nil || !bytes.Equal(got, input) {
+				t.Fatalf("failed audit changed its first archive: %v", err)
+			}
+			if got, err := os.ReadFile("second.json"); err != nil || !bytes.Equal(got, reference) {
+				t.Fatalf("failed audit changed its reference archive: %v", err)
+			}
+		})
+	}
+}
+
+func TestHistoryFeedOutputFailurePreservesHashBoundAudit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	at := marketdata.Clock("2026-10-16", 9, 1).Add(streambars.CloseLag)
+	first := historyFeedFixture(t, "first.json", at)
+	second := historyFeedFixture(t, "second.json", at.Add(time.Minute))
+	args := []string{"history-feed-check", "-input", "first.json", "-reference", "second.json", "-symbol", "7203@1"}
+	if err := run(t.Context(), args, researchOutputFailure{prefix: "履歴分足検査:"}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("output failure was not propagated: %v", err)
+	}
+	read := func(prefix string) []byte {
+		t.Helper()
+		paths, err := filepath.Glob(filepath.Join("data", "research", prefix+"-*.json"))
+		if err != nil || len(paths) != 1 {
+			t.Fatalf("expected one %s file: %v, %v", prefix, paths, err)
+		}
+		raw, err := os.ReadFile(paths[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	var m struct {
+		InputSHA  string `json:"input_sha256"`
+		ReportSHA string `json:"report_sha256"`
+		Settings  struct {
+			ReferenceSHA256 string
+		} `json:"settings"`
+	}
+	report, record := read("history-minute-audit"), read("research-run")
+	if err := json.Unmarshal(record, &m); err != nil || !json.Valid(report) ||
+		m.InputSHA != hash(first) || m.Settings.ReferenceSHA256 != hash(second) || m.ReportSHA != hash(report) {
+		t.Fatalf("saved audit did not bind the report and both archives: %v", err)
+	}
+}
 
 func historyFeedFixture(t *testing.T, path string, received time.Time) []byte {
 	t.Helper()

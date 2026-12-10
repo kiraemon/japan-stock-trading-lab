@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -19,18 +20,18 @@ var statusReleaseMutex = statusKernel.NewProc("ReleaseMutex")
 // processes/sessions. This short file lock is unrelated to broker ownership.
 // Mutex ownership is thread-bound; retain this OS thread until release.
 func lockFile(path string) (func(), error) {
+	return lockFileWithMutex(path, openStatusMutex)
+}
+
+func lockFileWithMutex(path string, openMutex func(string) uintptr) (func(), error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, errors.New("状態記録のパスを確認できません")
 	}
 	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(absolute))))
-	name, err := syscall.UTF16PtrFromString(`Global\JSA.Status.` + hex.EncodeToString(sum[:16]))
-	if err != nil {
-		return nil, errors.New("状態記録のロックを準備できません")
-	}
+	name := `Global\JSA.Status.` + hex.EncodeToString(sum[:16])
 	runtime.LockOSThread()
-	handle, _, _ := statusCreateMutex.Call(0, 0, uintptr(unsafe.Pointer(name)))
-	runtime.KeepAlive(name)
+	handle := openMutex(name)
 	if handle == 0 {
 		runtime.UnlockOSThread()
 		return nil, errors.New("状態記録のロックを開けません")
@@ -46,4 +47,12 @@ func lockFile(path string) (func(), error) {
 		syscall.CloseHandle(syscall.Handle(handle))
 		runtime.UnlockOSThread()
 	}, nil
+}
+
+func openStatusMutex(name string) uintptr {
+	// The mutex name is a fixed ASCII prefix followed by hex, with no NULs.
+	wide := utf16.Encode([]rune(name + "\x00"))
+	handle, _, _ := statusCreateMutex.Call(0, 0, uintptr(unsafe.Pointer(&wide[0])))
+	runtime.KeepAlive(wide)
+	return handle
 }

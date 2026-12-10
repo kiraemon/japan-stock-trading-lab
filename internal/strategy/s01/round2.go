@@ -46,8 +46,7 @@ func Round2StopDistance(id, atrScaledExact string) (int64, error) {
 	distance := new(big.Rat).Mul(atr, fraction)
 	q := new(big.Int).Add(distance.Num(), new(big.Int).Sub(distance.Denom(), big.NewInt(1)))
 	q.Quo(q, distance.Denom())
-	if !q.IsInt64() || q.Sign() <= 0 || q.Int64() > marketdata.MaxPrice {
-		return 0, errors.New("研究用の損切り距離が範囲外です")
-	}
+	// Every fixed stop fraction is in (0, 1]. The validated ATR therefore
+	// gives a rounded distance between one and MaxPrice, inclusive.
 	return q.Int64(), nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/kiraemon/japan-stock-trading-lab/internal/features/buildbars"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/features/prepareorb"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/jquantsbulk"
+	"github.com/kiraemon/japan-stock-trading-lab/internal/marketdata"
 )
 
 func writeORBFixture(t *testing.T) orbManifest {
@@ -43,18 +44,20 @@ func writeORBFixture(t *testing.T) orbManifest {
 	return m
 }
 
-func TestORBV2VerifiesCalendarWindowAndKeepsQualityPending(t *testing.T) {
-	t.Chdir(t.TempDir())
+func writeORBV2Fixture(t *testing.T) (orbManifest, marketdata.Dataset, jquantsbulk.Report) {
+	t.Helper()
 	m := writeORBFixture(t)
-	csvRaw, _ := os.ReadFile("inputs/chart.csv")
+	csvRaw, err := os.ReadFile("inputs/chart.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := time.Date(2026, 6, 23, 0, 0, 0, 0, time.UTC)
 	bars, err := buildbars.FromCSV(context.Background(), csvRaw, "0000@1", "production", "start", at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bars.Source.Format = "jquants-bulk-minute-v0.1" // Synthetic normalized-source fixture.
-	barRaw, _ := json.Marshal(bars)
-	_ = os.WriteFile("inputs/bars.json", barRaw, 0600)
+	writeS01FixtureJSON(t, "inputs/bars.json", bars)
 	rows := []map[string]string{}
 	for day := 1; day <= 30; day++ {
 		d := time.Date(2026, 6, day, 0, 0, 0, 0, time.UTC)
@@ -66,15 +69,28 @@ func TestORBV2VerifiesCalendarWindowAndKeepsQualityPending(t *testing.T) {
 	}
 	calendar, _ := json.Marshal(map[string]any{"data": rows})
 	capture := jquantsbulk.Report{Version: jquantsbulk.Version, Month: "2026-06", Started: at, Captured: at.Add(time.Second), Complete: true, CalendarOnly: true, Calendar: calendar}
-	calendarRaw, _ := json.Marshal(capture)
-	_ = os.WriteFile("inputs/calendar.json", calendarRaw, 0600)
+	writeS01FixtureJSON(t, "inputs/calendar.json", capture)
 	m.Version = 2
 	m.Environment = "production"
 	m.CSVLabel = ""
 	m.CalendarFile = "calendar.json"
 	m.Sources = []orbSource{{Symbol: "0000@1", BarsJSON: "bars.json"}}
+	writeS01FixtureJSON(t, "inputs/orb.json", m)
+	return m, bars, capture
+}
+
+func TestORBV2VerifiesCalendarWindowAndKeepsQualityPending(t *testing.T) {
+	t.Chdir(t.TempDir())
+	m, bars, _ := writeORBV2Fixture(t)
+	barRaw, err := os.ReadFile("inputs/bars.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calendarRaw, err := os.ReadFile("inputs/calendar.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	write := func() { raw, _ := json.Marshal(m); _ = os.WriteFile("inputs/orb.json", raw, 0600) }
-	write()
 	for i := 0; i < 2; i++ {
 		if err := run(context.Background(), []string{"orb-input-check", "-input", "inputs/orb.json"}, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)

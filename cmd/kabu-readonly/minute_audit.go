@@ -153,8 +153,20 @@ func readMinuteOriginal(path string) ([]byte, error) {
 	return raw, nil
 }
 
+type minuteAuditTempFile interface {
+	io.WriteCloser
+	Name() string
+	Sync() error
+}
+
 func saveMinuteAudit(directory string, report minuteAuditReport) (string, error) {
-	f, err := os.CreateTemp(directory, ".minute-audit-*.tmp")
+	return saveMinuteAuditWithTempFile(directory, report, func(dir, pattern string) (minuteAuditTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func saveMinuteAuditWithTempFile(directory string, report minuteAuditReport, createTemp func(dir, pattern string) (minuteAuditTempFile, error)) (string, error) {
+	f, err := createTemp(directory, ".minute-audit-*.tmp")
 	if err != nil {
 		return "", errors.New("履歴分足検査の保存先を作成できません")
 	}

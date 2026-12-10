@@ -350,11 +350,17 @@ func readReferences(ctx context.Context, directory, environment string) (map[str
 }
 
 func readFile(path string, total *int64) ([]byte, error) {
+	return readFileWithOpener(path, total, func(name string) (io.ReadCloser, error) {
+		return os.Open(name)
+	})
+}
+
+func readFileWithOpener(path string, total *int64, open func(string) (io.ReadCloser, error)) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 || *total+info.Size() > 256<<20 {
 		return nil, errors.New("確認用ファイルを読み取れません（各64MiB・合計256MiB上限）")
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return nil, errors.New("確認用ファイルを開けません")
 	}
@@ -367,11 +373,24 @@ func readFile(path string, total *int64) ([]byte, error) {
 	return raw, nil
 }
 
+type reportFile interface {
+	io.Writer
+	Name() string
+	Sync() error
+	Close() error
+}
+
 func Save(directory string, r Report) (string, error) {
+	return saveWithTempFile(directory, r, func(dir, pattern string) (reportFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func saveWithTempFile(directory string, r Report, create func(string, string) (reportFile, error)) (string, error) {
 	if os.MkdirAll(directory, 0700) != nil {
 		return "", errors.New("履歴確認の保存先を作成できません")
 	}
-	f, err := os.CreateTemp(directory, ".history-check-*.tmp")
+	f, err := create(directory, ".history-check-*.tmp")
 	if err != nil {
 		return "", errors.New("履歴確認ファイルを作成できません")
 	}

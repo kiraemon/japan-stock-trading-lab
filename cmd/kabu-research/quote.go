@@ -40,6 +40,10 @@ func syntheticBoard(at time.Time, quantity int64) json.RawMessage {
 }
 
 func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) error {
+	return runQuoteDemo(ctx, out, direction, demoQuoteActions(), save)
+}
+
+func demoQuoteActions() []quoteAction {
 	at := marketdata.Clock("2026-10-16", 9, 16).Add(2 * time.Second)
 	event := func(id, kind, order string, when time.Time, quantity int64) quoteAction {
 		return quoteAction{Name: kind, At: when, Event: &papertrade.Event{ID: id, At: when, Kind: kind, OrderID: order, Quantity: quantity}}
@@ -47,7 +51,7 @@ func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) err
 	quote := func(name, order string, marketAt, received, now time.Time, quantity int64, expected string) quoteAction {
 		return quoteAction{Name: name, At: now, Board: syntheticBoard(marketAt, quantity), OrderID: order, ReceivedAt: received, ExpectedReason: expected}
 	}
-	actions := []quoteAction{
+	return []quoteAction{
 		event("entry", "open_intent", "entry", at, 100), event("entry-ack", "accepted", "entry", at, 0),
 		quote("partial_entry", "entry", at.Add(time.Second), at.Add(1100*time.Millisecond), at.Add(1100*time.Millisecond), 40, ""),
 		quote("duplicate_book", "entry", at.Add(time.Second), at.Add(1200*time.Millisecond), at.Add(1200*time.Millisecond), 40, "quote_already_consumed"),
@@ -56,6 +60,9 @@ func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) err
 		quote("old_quote_exit", "exit", at.Add(2*time.Second), at.Add(2100*time.Millisecond), at.Add(3100*time.Millisecond), 100, "quote_not_after_intent"),
 		quote("fresh_exit", "exit", at.Add(4*time.Second), at.Add(4100*time.Millisecond), at.Add(4100*time.Millisecond), 100, ""),
 	}
+}
+
+func runQuoteDemo(ctx context.Context, out io.Writer, direction r001.Direction, actions []quoteAction, saveArtifact researchSaveFunc) error {
 	type step struct {
 		Name   string               `json:"name"`
 		Passed bool                 `json:"passed"`
@@ -69,7 +76,10 @@ func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) err
 		Steps          []step              `json:"steps"`
 		Final          papertrade.Snapshot `json:"final"`
 	}{Version: papertrade.QuoteExecutionVersion, Direction: direction, Steps: []step{}}
-	s, _ := papertrade.New(direction)
+	s, err := papertrade.New(direction)
+	if err != nil {
+		return err
+	}
 	execution := papertrade.NewQuoteExecution(s)
 	passed := true
 	for _, action := range actions {
@@ -95,14 +105,14 @@ func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) err
 	}
 	report.Final = s.Snapshot()
 	passed = passed && report.Final.CleanFinish
-	inputPath, inputRaw, err := save("synthetic-quote-events", struct {
+	inputPath, inputRaw, err := saveArtifact("synthetic-quote-events", struct {
 		Direction r001.Direction `json:"direction"`
 		Actions   []quoteAction  `json:"actions"`
 	}{direction, actions})
 	if err != nil {
 		return err
 	}
-	path, raw, err := save("quote-simulation", report)
+	path, raw, err := saveArtifact("quote-simulation", report)
 	if err != nil {
 		return err
 	}
@@ -111,7 +121,7 @@ func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) err
 		Direction          r001.Direction
 		MaxAgeMilliseconds int64
 	}{papertrade.QuoteExecutionVersion, marketdata.QuoteVersion, direction, papertrade.SyntheticQuoteMaxAge.Milliseconds()}
-	manifest, err := recordRun("quote-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
+	manifest, err := recordRunWithSaver(saveArtifact, "quote-demo", filepath.Base(inputPath), inputRaw, hash(inputRaw), path, raw, settings)
 	if err != nil {
 		return err
 	}
@@ -133,6 +143,10 @@ func quoteDemo(ctx context.Context, out io.Writer, direction r001.Direction) err
 }
 
 func quoteCheck(ctx context.Context, out io.Writer, input, symbol, environment string) error {
+	return quoteCheckWithSaver(ctx, out, input, symbol, environment, save)
+}
+
+func quoteCheckWithSaver(ctx context.Context, out io.Writer, input, symbol, environment string, saveArtifact researchSaveFunc) error {
 	if input == "" || symbol == "" {
 		return errors.New("quote-checkにはinputとsymbolを指定してください")
 	}
@@ -187,11 +201,11 @@ func quoteCheck(ctx context.Context, out io.Writer, input, symbol, environment s
 		Fresh             bool             `json:"fresh_at_audit"`
 		ExecutionIncluded bool             `json:"execution_included"`
 	}{marketdata.QuoteVersion, now, q, fresh, false}
-	path, output, err := save("quote-audit", report)
+	path, output, err := saveArtifact("quote-audit", report)
 	if err != nil {
 		return err
 	}
-	manifest, err := recordRun("quote-check", filepath.Base(input), raw, q.SourceSHA256, path, output, struct {
+	manifest, err := recordRunWithSaver(saveArtifact, "quote-check", filepath.Base(input), raw, q.SourceSHA256, path, output, struct {
 		Normalizer, Symbol, Environment string
 		MaxAgeMilliseconds              int64
 	}{marketdata.QuoteVersion, symbol, environment, papertrade.SyntheticQuoteMaxAge.Milliseconds()})

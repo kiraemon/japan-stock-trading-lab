@@ -37,6 +37,10 @@ type paperRecoveryHistory struct {
 }
 
 func runPaperRecovery(args []string, out io.Writer) error {
+	return runPaperRecoveryWithFixture(args, out, papertrade.StartRecoveryDemo)
+}
+
+func runPaperRecoveryWithFixture(args []string, out io.Writer, newFixture func() (*papertrade.Simulator, error)) error {
 	fs := flag.NewFlagSet("paper-recovery", flag.ContinueOnError)
 	fs.SetOutput(out)
 	dir := fs.String("dir", "", "合成試験の記録フォルダ")
@@ -64,7 +68,7 @@ func runPaperRecovery(args []string, out io.Writer) error {
 	}
 	switch action {
 	case "prepare":
-		ledger, err := papertrade.StartRecoveryDemo()
+		ledger, err := newFixture()
 		if err != nil {
 			return err
 		}
@@ -77,7 +81,7 @@ func runPaperRecovery(args []string, out io.Writer) error {
 		}
 		return printPaperRecovery(out, action, ledger.Snapshot(), nil, false)
 	case "inspect", "apply":
-		history, err := loadPaperRecovery(*dir)
+		history, err := loadPaperRecovery(*dir, newFixture)
 		if err != nil {
 			return err
 		}
@@ -97,6 +101,10 @@ func runPaperRecovery(args []string, out io.Writer) error {
 }
 
 func applyPaperRecovery(dir, evidenceDir, requestPath string, history *paperRecoveryHistory, out io.Writer) error {
+	return applyPaperRecoveryWithPublisher(dir, evidenceDir, requestPath, history, out, publishPaperRecoveryEvidence)
+}
+
+func applyPaperRecoveryWithPublisher(dir, evidenceDir, requestPath string, history *paperRecoveryHistory, out io.Writer, publishHead func(dir, sessionID string, sequence int, head string) error) error {
 	if reason := verifyPaperRecoveryEvidence(dir, evidenceDir, history); reason != "" {
 		return fmt.Errorf("確定位置と照合できないため復旧操作を停止します (%s)", reason)
 	}
@@ -130,7 +138,7 @@ func applyPaperRecovery(dir, evidenceDir, requestPath string, history *paperReco
 		}
 		// A crash or failed write between these publications leaves a mismatch.
 		// Until both agree, a new invocation cannot publish another operation.
-		if err := publishPaperRecoveryEvidence(evidenceDir, history.sessionID, sequence, hash(raw)); err != nil {
+		if err := publishHead(evidenceDir, history.sessionID, sequence, hash(raw)); err != nil {
 			return fmt.Errorf("復旧操作の確定位置を保存できません: %w", err)
 		}
 	}
@@ -143,7 +151,7 @@ func applyPaperRecovery(dir, evidenceDir, requestPath string, history *paperReco
 	return nil
 }
 
-func loadPaperRecovery(dir string) (*paperRecoveryHistory, error) {
+func loadPaperRecovery(dir string, newFixture func() (*papertrade.Simulator, error)) (*paperRecoveryHistory, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return nil, errors.New("復旧試験フォルダを確認してください")
@@ -157,7 +165,7 @@ func loadPaperRecovery(dir string) (*paperRecoveryHistory, error) {
 		return nil, err
 	}
 	// Recovery v1 accepts only the stopped synthetic case created by prepare.
-	fixture, err := papertrade.StartRecoveryDemo()
+	fixture, err := newFixture()
 	if err != nil {
 		return nil, err
 	}
@@ -246,20 +254,11 @@ func recoveryReceiptName(sequence int) string {
 }
 
 func readPaperRecoveryFile(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > paperRecoveryFileLimit {
-		return nil, errors.New("合成復旧の入力には64KiB以内の通常ファイルを指定してください")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, errors.New("合成復旧の入力を開けません")
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, paperRecoveryFileLimit+1))
-	if err != nil || len(raw) > paperRecoveryFileLimit {
-		return nil, errors.New("合成復旧の入力を読み取れません")
-	}
-	return raw, nil
+	return readLocalInput(path, paperRecoveryFileLimit, localInputErrors{
+		invalid: "合成復旧の入力には64KiB以内の通常ファイルを指定してください",
+		open:    "合成復旧の入力を開けません",
+		read:    "合成復旧の入力を読み取れません",
+	}, openLocalInput)
 }
 
 func decodePaperRecovery(raw []byte, value any) error {
@@ -274,7 +273,13 @@ func decodePaperRecovery(raw []byte, value any) error {
 // Publish only after writing and syncing the bytes. The hard link claims the
 // name without replacing an earlier receipt if two processes start together.
 func publishPaperRecoveryFile(dir, name string, raw []byte) error {
-	f, err := os.CreateTemp(dir, ".paper-recovery-*")
+	return publishPaperRecoveryFileWithTemp(dir, name, raw, func(dir, pattern string) (researchTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func publishPaperRecoveryFileWithTemp(dir, name string, raw []byte, createTemp func(string, string) (researchTempFile, error)) error {
+	f, err := createTemp(dir, ".paper-recovery-*")
 	if err != nil {
 		return errors.New("復旧記録を作成できません")
 	}

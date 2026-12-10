@@ -63,3 +63,9 @@ func TestDatasetValidationAndCalendarIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownBulkDatasetHasNoEndpoint(t *testing.T) {
+	if endpoint := Dataset("synthetic-unsupported").endpoint(); endpoint != "" {
+		t.Fatalf("unsupported dataset mapped to endpoint %q", endpoint)
+	}
+}

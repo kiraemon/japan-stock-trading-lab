@@ -16,10 +16,8 @@ import (
 	"time"
 
 	"github.com/kiraemon/japan-stock-trading-lab/internal/credentials"
-	"github.com/kiraemon/japan-stock-trading-lab/internal/instanceguard"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/jquantsbulk"
 	"github.com/kiraemon/japan-stock-trading-lab/internal/jquantscli"
-	"github.com/kiraemon/japan-stock-trading-lab/internal/jquantsrate"
 )
 
 func main() {
@@ -32,6 +30,19 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	services := captureServices{
+		verifyExecutable: verifyCaptureExecutable,
+		acquire:          acquireCaptureLock,
+		reserve:          reserveCaptureInterval,
+		key:              credentials.JQuants,
+		captureMinute:    jquantscli.Capture,
+		captureBulk:      jquantsbulk.CaptureDataset,
+		publishReport:    saveCaptureReport,
+	}
+	return services.run(ctx, args, out)
+}
+
+func (s captureServices) run(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("jquants-capture", flag.ContinueOnError)
 	fs.SetOutput(out)
 	root := fs.String("project-root", ".", "プロジェクトのルート（J-Quants分足の読み取り専用）")
@@ -65,7 +76,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if conflict || (*calendarOnly && (*listOnly || dataset != jquantsbulk.Minute)) {
 			return errors.New("bulk-monthはfrom/to/codesと併用できません")
 		}
-		return runBulk(ctx, *root, *bulkMonth, dataset, *listOnly, *calendarOnly, out)
+		return s.runBulk(ctx, *root, *bulkMonth, dataset, *listOnly, *calendarOnly, out)
 	}
 	datasetFlag := false
 	fs.Visit(func(f *flag.Flag) {
@@ -87,38 +98,32 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return errors.New("プロジェクトのパスを確認してください")
 	}
-	executable := filepath.Join(absolute, ".tools", "jquants", "jquants.exe")
-	raw, err := os.ReadFile(executable)
+	executable, err := s.verifyExecutable(absolute)
 	if err != nil {
-		return errors.New("公式J-Quants CLIをプロジェクト内へ導入してください")
+		return err
 	}
-	digest := sha256.Sum256(raw)
-	clear(raw)
-	if hex.EncodeToString(digest[:]) != jquantscli.EXESHA256 {
-		return errors.New("公式CLIの固定版ハッシュが一致しません")
-	}
-	gate, err := instanceguard.Acquire("Global\\JapanStockAutotrader.JQuantsCapture.v1")
+	release, err := s.acquire(captureLockName)
 	if err != nil {
 		return errors.New("J-Quantsの取得処理が起動中、または取得ロックを利用できません")
 	}
-	defer gate.Close()
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	lease, err := jquantsrate.Start(ctx, filepath.Join(absolute, ".cache", "jquants-rate.json"), 3*time.Minute)
+	finish, err := s.reserve(ctx, filepath.Join(absolute, ".cache", "jquants-rate.json"), 3*time.Minute)
 	if err != nil {
 		return err
 	}
 	rateLimited := false
 	defer func() {
-		if lease.Finish(rateLimited) != nil {
+		if finish(rateLimited) != nil {
 			fmt.Fprintln(out, "送信間隔記録の更新失敗。次回起動は予約時刻まで停止します")
 		}
 	}()
-	key, err := credentials.JQuants(ctx, absolute)
+	key, err := s.key(ctx, absolute)
 	if err != nil {
 		return err
 	}
-	results, stats, captureErr := jquantscli.Capture(ctx, executable, key, jobs)
+	results, stats, captureErr := s.captureMinute(ctx, executable, key, jobs)
 	rateLimited = stats.LastStatus == 429
 	key = ""
 	directory := filepath.Join(absolute, "data", "jquants", "captures")
@@ -137,26 +142,31 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return errors.New("取得データをJSONへ保存できません")
 	}
-	f, err := os.CreateTemp(directory, ".capture-*.tmp")
+	final, err := s.publishReport(directory, body, minuteReportFile)
 	if err != nil {
-		return errors.New("取得データの保存を開始できません")
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	_, writeErr := f.Write(body)
-	syncErr := f.Sync()
-	closeErr := f.Close()
-	if writeErr != nil || syncErr != nil || closeErr != nil {
-		return errors.New("取得データの保存に失敗しました")
-	}
-	base := filepath.Base(tmp)
-	final := filepath.Join(directory, base[1:len(base)-4]+".json")
-	if os.Rename(tmp, final) != nil {
-		return errors.New("取得ファイルを確定できません")
+		return err
 	}
 	_, err = fmt.Fprintf(out, "J-Quants取得: complete=%t / symbols=%d / api_requests=%d / last_status=%d / min_interval_ms=%d\n保存: %s\n", captureErr == nil, len(results), stats.Requests, stats.LastStatus, stats.IntervalMS, final)
 	if captureErr != nil {
 		return captureErr
 	}
 	return err
+}
+
+func verifyCaptureExecutable(root string) (string, error) {
+	return verifyCaptureExecutableDigest(root, jquantscli.EXESHA256)
+}
+
+func verifyCaptureExecutableDigest(root, expected string) (string, error) {
+	executable := filepath.Join(root, ".tools", "jquants", "jquants.exe")
+	raw, err := os.ReadFile(executable)
+	if err != nil {
+		return "", errors.New("公式J-Quants CLIをプロジェクト内へ導入してください")
+	}
+	digest := sha256.Sum256(raw)
+	clear(raw)
+	if hex.EncodeToString(digest[:]) != expected {
+		return "", errors.New("公式CLIの固定版ハッシュが一致しません")
+	}
+	return executable, nil
 }

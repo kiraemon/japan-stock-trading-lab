@@ -20,6 +20,10 @@ import (
 )
 
 func importJQuantsBulk(ctx context.Context, args []string, out io.Writer) error {
+	return importJQuantsBulkWithSaver(ctx, args, out, save)
+}
+
+func importJQuantsBulkWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("import-jquants-bulk", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "完了したbulk-run JSON（オフライン専用）")
@@ -53,13 +57,8 @@ func importJQuantsBulk(ctx context.Context, args []string, out io.Writer) error 
 		return errors.New("bulk原gzipを読み込めません")
 	}
 	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, file.Size+1))
-	if err != nil || n != file.Size || hex.EncodeToString(h.Sum(nil)) != file.SHA256 {
-		return errors.New("bulk原gzipのhash/容量が取得記録と一致しません")
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return errors.New("bulk原gzipを再読込できません")
+	if err := rewindVerifiedArchive(f, file.Size, file.SHA256, "bulk原gzip"); err != nil {
+		return err
 	}
 	z, err := gzip.NewReader(f)
 	if err != nil {
@@ -79,7 +78,7 @@ func importJQuantsBulk(ctx context.Context, args []string, out io.Writer) error 
 		if *turnover {
 			prefix = "bars-turnover"
 		}
-		path, body, err := save(prefix, bars)
+		path, body, err := saveArtifact(prefix, bars)
 		if err != nil {
 			return err
 		}
@@ -88,7 +87,7 @@ func importJQuantsBulk(ctx context.Context, args []string, out io.Writer) error 
 		if *turnover {
 			command += "-turnover"
 		}
-		record, err := recordRun(command, filepath.Base(*input), raw, hash(raw), path, body, settings)
+		record, err := recordRunWithSaver(saveArtifact, command, filepath.Base(*input), raw, hash(raw), path, body, settings)
 		if err != nil {
 			return err
 		}
@@ -108,6 +107,19 @@ func importJQuantsBulk(ctx context.Context, args []string, out io.Writer) error 
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// Read and verify the captured bytes before allowing the gzip reader to start.
+func rewindVerifiedArchive(file io.ReadSeeker, size int64, sha256Hex, label string) error {
+	digest := sha256.New()
+	n, err := io.Copy(digest, io.LimitReader(file, size+1))
+	if err != nil || n != size || hex.EncodeToString(digest.Sum(nil)) != sha256Hex {
+		return fmt.Errorf("%sのhash/容量が取得記録と一致しません", label)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("%sを再読込できません", label)
 	}
 	return nil
 }

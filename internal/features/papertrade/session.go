@@ -77,13 +77,14 @@ type SessionOutcome struct {
 }
 
 type QuoteSession struct {
-	gate      MinuteGate
-	policy    ExitPolicy
-	ledger    *Simulator
-	execution *QuoteExecution
-	state     SessionState
-	lastClock time.Time
-	sequence  int
+	gate       MinuteGate
+	policy     ExitPolicy
+	ledger     *Simulator
+	applyEvent func(Event) Outcome
+	execution  *QuoteExecution
+	state      SessionState
+	lastClock  time.Time
+	sequence   int
 }
 
 func NewQuoteSession(config SessionConfig, rule string, gate MinuteGate, policy ExitPolicy) (*QuoteSession, error) {
@@ -92,12 +93,15 @@ func NewQuoteSession(config SessionConfig, rule string, gate MinuteGate, policy 
 		return nil, errors.New("時刻順セッションは仮銘柄の合成条件と確定足検査だけを受け付けます")
 	}
 	ledger, _ := New(config.Direction)
-	return &QuoteSession{gate: gate, policy: policy, ledger: ledger, execution: NewQuoteExecution(ledger), state: SessionState{Version: SessionVersion, Rule: rule, Config: config}}, nil
+	return &QuoteSession{
+		gate: gate, policy: policy, ledger: ledger, applyEvent: ledger.Apply, execution: NewQuoteExecution(ledger),
+		state: SessionState{Version: SessionVersion, Rule: rule, Config: config},
+	}, nil
 }
 
 func (s *QuoteSession) emit(now time.Time, kind, order string, quantity int64) bool {
 	s.sequence++
-	result := s.ledger.Apply(Event{ID: "session-" + strconv.Itoa(s.sequence), At: now, Kind: kind, OrderID: order, Quantity: quantity})
+	result := s.applyEvent(Event{ID: "session-" + strconv.Itoa(s.sequence), At: now, Kind: kind, OrderID: order, Quantity: quantity})
 	return result.Accepted
 }
 

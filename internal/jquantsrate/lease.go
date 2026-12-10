@@ -19,6 +19,10 @@ type state struct {
 }
 
 func Start(ctx context.Context, path string, maximumRun time.Duration) (*Lease, error) {
+	return startWithTempFile(ctx, path, maximumRun, os.CreateTemp)
+}
+
+func startWithTempFile(ctx context.Context, path string, maximumRun time.Duration, createTemp func(string, string) (*os.File, error)) (*Lease, error) {
 	if maximumRun <= 0 || maximumRun > 10*time.Minute {
 		return nil, errors.New("J-Quantsの実行時間上限を確認してください")
 	}
@@ -46,7 +50,7 @@ func Start(ctx context.Context, path string, maximumRun time.Duration) (*Lease, 
 	}
 	lease := &Lease{path: path}
 	// A killed process leaves a reservation beyond its deadline and a 429 pause.
-	if err := lease.write(time.Now().Add(maximumRun + 2*time.Minute)); err != nil {
+	if err := lease.writeWithTempFile(time.Now().Add(maximumRun+2*time.Minute), createTemp); err != nil {
 		return nil, err
 	}
 	return lease, nil
@@ -61,11 +65,15 @@ func (l *Lease) Finish(rateLimited bool) error {
 }
 
 func (l *Lease) write(notBefore time.Time) error {
+	return l.writeWithTempFile(notBefore, os.CreateTemp)
+}
+
+func (l *Lease) writeWithTempFile(notBefore time.Time, createTemp func(string, string) (*os.File, error)) error {
 	if os.MkdirAll(filepath.Dir(l.path), 0700) != nil {
 		return errors.New("J-Quantsの送信間隔記録を作成できません")
 	}
 	raw, _ := json.Marshal(state{NotBefore: notBefore.UTC()})
-	f, err := os.CreateTemp(filepath.Dir(l.path), ".rate-*.tmp")
+	f, err := createTemp(filepath.Dir(l.path), ".rate-*.tmp")
 	if err != nil {
 		return errors.New("J-Quantsの送信間隔を予約できません")
 	}

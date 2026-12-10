@@ -42,6 +42,10 @@ type capitalReport struct {
 }
 
 func runCapitalCheck(ctx context.Context, args []string, out io.Writer) error {
+	return runCapitalCheckWithSaver(ctx, args, out, save)
+}
+
+func runCapitalCheckWithSaver(ctx context.Context, args []string, out io.Writer, saveArtifact researchSaveFunc) error {
 	fs := flag.NewFlagSet("capital-check", flag.ContinueOnError)
 	fs.SetOutput(out)
 	input := fs.String("input", "", "既存のdiagnostic/backtest JSON。価格仮定を継承し、取引許可には使わない")
@@ -76,11 +80,11 @@ func runCapitalCheck(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	report.InputFile, report.InputSHA256, report.AssumptionsSHA256 = filepath.Base(*input), hash(raw), hash(assumptionRaw)
-	path, outputRaw, err := save("capital-assessment", report)
+	path, outputRaw, err := saveArtifact("capital-assessment", report)
 	if err != nil {
 		return err
 	}
-	manifest, err := recordRun("capital-check", filepath.Base(*input), raw, hash(raw), path, outputRaw, struct {
+	manifest, err := recordRunWithSaver(saveArtifact, "capital-check", filepath.Base(*input), raw, hash(raw), path, outputRaw, struct {
 		Version, AssumptionsFile, AssumptionsSHA256 string
 		Assumptions                                 assesscapital.Assumptions
 	}{assesscapital.Version, filepath.Base(*assumptions), hash(assumptionRaw), a})

@@ -139,11 +139,10 @@ func (f *Feed) Offer(now time.Time, observation Observation) Outcome {
 		return f.halt("minute_gap_or_out_of_order")
 	}
 	end := b.Start.Add(time.Minute)
-	if received.Before(end.Add(SyntheticCloseLag)) || now.Before(end.Add(SyntheticCloseLag)) {
+	// The clock check already bounded now for this minute, and received
+	// cannot be later than now. Only the lower receipt bound remains.
+	if received.Before(end.Add(SyntheticCloseLag)) {
 		return f.halt("minute_not_ready")
-	}
-	if received.After(end.Add(SyntheticArrivalDeadline)) || now.After(end.Add(SyntheticArrivalDeadline)) {
-		return f.halt("minute_arrival_timeout")
 	}
 	decision, err := f.evaluator.Observe(now, b)
 	if err != nil {

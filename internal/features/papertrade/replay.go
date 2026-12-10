@@ -50,6 +50,10 @@ type ReplayDay struct {
 // before its completed OHLCV. Quantities and immediate cancellation are fixed
 // test assumptions, not real account settings or a claim about liquidity.
 func Replay(ctx context.Context, input marketdata.Dataset, direction r001.Direction, variant r001.Variant, model FillModel) (ReplayReport, error) {
+	return replayWithEventSink(ctx, input, direction, variant, model, (*Simulator).Apply)
+}
+
+func replayWithEventSink(ctx context.Context, input marketdata.Dataset, direction r001.Direction, variant r001.Variant, model FillModel, applyEvent func(*Simulator, Event) Outcome) (ReplayReport, error) {
 	r := ReplayReport{Version: ReplayVersion, Rule: r001.VersionFor(direction, variant), Model: model, SourceSHA256: input.Source.SHA256, Days: []ReplayDay{}}
 	if input.Origin != "synthetic" || input.Environment != "test" || input.Symbol != "0000@1" || len(input.Days) != 1 || !r001.Valid(direction) || !r001.ValidVariant(variant) || (model != FullFill && model != PartialFill && model != Unfilled && model != UnknownFill) {
 		return r, errors.New("戦略台帳再生は仮銘柄の合成データと固定モデルだけを受け付けます")
@@ -61,7 +65,7 @@ func Replay(ctx context.Context, input marketdata.Dataset, direction r001.Direct
 		if ctx.Err() != nil {
 			return r, errors.New("戦略台帳再生を中断しました")
 		}
-		result, err := replayDay(ctx, day, direction, variant, model)
+		result, err := replayDay(ctx, day, direction, variant, model, applyEvent)
 		if err != nil {
 			return r, err
 		}
@@ -70,7 +74,7 @@ func Replay(ctx context.Context, input marketdata.Dataset, direction r001.Direct
 	return r, nil
 }
 
-func replayDay(ctx context.Context, day marketdata.Day, direction r001.Direction, variant r001.Variant, model FillModel) (ReplayDay, error) {
+func replayDay(ctx context.Context, day marketdata.Day, direction r001.Direction, variant r001.Variant, model FillModel, applyEvent func(*Simulator, Event) Outcome) (ReplayDay, error) {
 	s, _ := New(direction)
 	scanner, _ := r001.NewScanner(day.Date, direction, variant)
 	r := ReplayDay{Date: day.Date, Status: "completed"}
@@ -83,7 +87,7 @@ func replayDay(ctx context.Context, day marketdata.Day, direction r001.Direction
 		} else {
 			e.Quantity = quantity
 		}
-		if outcome := s.Apply(e); !outcome.Accepted {
+		if outcome := applyEvent(s, e); !outcome.Accepted {
 			return errors.New("戦略台帳の合成イベントが拒否されました")
 		}
 		return nil

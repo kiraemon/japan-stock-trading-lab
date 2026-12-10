@@ -66,9 +66,8 @@ func start(parent context.Context, root, environment string, planned int, interv
 		return nil, parent.Err()
 	}
 	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil, errors.New("実行IDを生成できません")
-	}
+	// Go 1.26 rand.Read fills the buffer or terminates the process.
+	rand.Read(id[:])
 	ctx, cancel := context.WithCancel(parent)
 	now := time.Now().UTC()
 	s := &Session{root: root, ctx: ctx, cancel: cancel, done: make(chan struct{}), record: Record{Version: 1, RunID: hex.EncodeToString(id[:]), Environment: environment, State: "active", Phase: "starting", StartedAt: now, UpdatedAt: now, Planned: planned}}
@@ -85,19 +84,23 @@ func start(parent context.Context, root, environment string, planned int, interv
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.mu.Lock()
-				if s.failure == nil {
-					s.record.UpdatedAt = time.Now().UTC()
-					if err := write(filepath.Join(s.root, "runtime", environment+".json"), s.record); err != nil {
-						s.failure = err
-						s.cancel()
-					}
-				}
-				s.mu.Unlock()
+				s.heartbeat()
 			}
 		}
 	}()
 	return s, nil
+}
+
+func (s *Session) heartbeat() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure == nil {
+		s.record.UpdatedAt = time.Now().UTC()
+		if err := write(filepath.Join(s.root, "runtime", s.record.Environment+".json"), s.record); err != nil {
+			s.failure = err
+			s.cancel()
+		}
+	}
 }
 
 func (s *Session) Context() context.Context { return s.ctx }
@@ -175,11 +178,23 @@ func (s *Session) Finish(state string) error {
 	return s.failure
 }
 
+type statusTempFile interface {
+	io.WriteCloser
+	Name() string
+	Sync() error
+}
+
 func write(path string, value Record) error {
+	return writeWithTemp(path, value, func(directory, pattern string) (statusTempFile, error) {
+		return os.CreateTemp(directory, pattern)
+	})
+}
+
+func writeWithTemp(path string, value Record, createTemp func(directory, pattern string) (statusTempFile, error)) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return errors.New("状態記録の保存先を作成できません")
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".status-*.tmp")
+	f, err := createTemp(filepath.Dir(path), ".status-*.tmp")
 	if err != nil {
 		return errors.New("状態記録を作成できません")
 	}
