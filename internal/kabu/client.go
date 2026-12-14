@@ -218,6 +218,11 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte) 
 	if !allowed(method, path) {
 		return nil, errors.New("読み取り専用APIの許可範囲外です")
 	}
+	return c.dispatch(ctx, method, path, body)
+}
+
+// dispatch is called under mu after the caller has checked the operation and owner.
+func (c *Client) dispatch(ctx context.Context, method, path string, body []byte) (json.RawMessage, error) {
 	trades := strings.HasPrefix(path, "/timeandsales/")
 	next := c.next
 	if trades && c.nextTrades.After(next) {
@@ -241,7 +246,7 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte) 
 		return nil, errors.New("APIリクエストを作成できません")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if method == http.MethodGet {
+	if method != http.MethodPost {
 		req.Header.Set("X-API-KEY", c.token)
 	}
 	resp, err := c.http.Do(req)
