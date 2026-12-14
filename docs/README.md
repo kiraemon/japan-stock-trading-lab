@@ -9,6 +9,7 @@
 | **How-to guides**　決算による銘柄選びを合成データで比較する | [決算選定と対照の比較](how-to/compare-earnings-selection.md) |
 | **How-to guides**　Windowsで読み取りCLIを用意する | [読み取りCLIをビルドする](how-to/build-readonly-cli.md) |
 | **Reference**　コマンドの入力・結果を調べる | [検証コマンドリファレンス](reference/verification-commands.md) |
+| **Reference**　S1の仮想約定と持ち越しの契約を確認する | [S1ペーパーの仮想約定と保存](reference/s1-paper.md) |
 | **Explanation**　データ処理とペーパー取引の設計を理解する | [アーキテクチャ](explanation/architecture.md) |
 | **Explanation**　AI・人間・CIがどう連携するかを理解する | [開発フロー](explanation/development-flow.md) |
 
