@@ -16,6 +16,9 @@ flowchart TB
     Adapters["取得アダプタ<br/>jquantsbulk・jquantscli・kabu"]
     Gate["入力ゲート<br/>streamsignals"]
     Paper["仮想約定・数量台帳・復元<br/>papertrade"]
+    S1["S1の仮想約定と持越し<br/>s1paper"]
+    S1Runtime["S1のイベント記録と復元<br/>papers1runtime"]
+    Journal["分割イベント記録<br/>paperrecordingv3"]
     View["ローカル表示・品質点検<br/>dashboard・inspectquality・inspecthistory"]
     Strategy["R001の判定ルール<br/>strategy/r001"]
     Contract["共通の判定・売買方向<br/>internal/strategy"]
@@ -31,6 +34,10 @@ flowchart TB
   Paper --> Contract
   Strategy --> Contract
   Strategy --> Market
+  S1 --> Market
+  S1Runtime --> S1
+  S1Runtime --> Journal
+  S1Runtime --> Market
 ```
 
 | 境界 | 受け渡し・責務 |
@@ -39,6 +46,7 @@ flowchart TB
 | ローカルの入力と結果 | 研究CLIは組み込みの合成入力や保存済みデータを使い、再生結果を保存します。閲覧・点検CLIは保存された観測結果を参照します。 |
 | 停止後の復旧 | [`kabu-research paper-recovery`](../../cmd/kabu-research/paper_recovery.go) が保存済みの履歴を読み、別に保持した確定位置と照合します。[papertrade](../../internal/features/papertrade) が数量台帳の復元と仮想決済を担当します。残高の表示・追加決済・再送の条件は[復旧CLIの現行仕様](../reference/verification-commands.md#復旧時に保証する振る舞い)、別保存を選んだ理由は[意思決定ログ](decisions/20-recovery-latest-record.md)を参照してください。 |
 | 分割イベント記録 | [paperrecordingv3](../../internal/paperrecordingv3)は、イベントをハッシュでつないで保存し、破損や途中終了時には再読込できた範囲を返します。 |
+| S1のペーパー | `s1paper` が時刻・気配に基づく仮想約定と複数営業日の建玉・余力を扱います。`papers1runtime` が板の正規化と台帳の記録・照合を担います。[S1ペーパーの契約](../reference/s1-paper.md) |
 | Pythonの研究 | [MACDバックテスト](../../research/python/macd_backtest)は、合成分足、シグナル、仮想売買の計算をPythonで再現します。 |
 
 合成 `session-demo` では、起動CLIがR001の参入判定を入力ゲートへ、退出判定をペーパーセッションへ渡します。戦略は確定足や観測時刻から判断し、仮想約定の価格と数量、台帳と復元は `papertrade` が担当します。
